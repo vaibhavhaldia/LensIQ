@@ -21,12 +21,55 @@ import java.util.concurrent.Executors
 import com.lensiq.app.feature.scene.MultiAIFrameAnalyser
 import com.lensiq.app.feature.scene.ObjectDetectorPipeline
 import com.lensiq.app.feature.scene.GeminiSceneAnalyser
+import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
+import java.io.DataInputStream
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun CameraPreview(modifier: Modifier = Modifier) {
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(context) {
+
+        withContext(Dispatchers.IO) {
+
+            try {
+                val modelName = "efficientdet_lite0_int8.tflite"
+
+                val header = ByteArray(8)
+
+                context.assets.open(modelName).use { stream ->
+                    DataInputStream(stream).readFully(header)
+                }
+
+                val identifier = String(
+                    header,
+                    4,
+                    4,
+                    Charsets.US_ASCII
+                )
+
+                Log.d(
+                    "LensIQModel",
+                    "MediaPipe API: ${ObjectDetector::class.java.name}"
+                )
+
+                if (identifier == "TFL3") {
+                    Log.d("LensIQModel", "Model asset found")
+                    Log.d("LensIQModel", "TFLite header verified: $identifier")
+                } else {
+                    Log.e("LensIQModel", "Unexpected model header: $identifier")
+                }
+
+            } catch (e: IOException) {
+                Log.e("LensIQModel", "Unable to read model asset", e)
+            }
+        }
+    }
 
     var previewView by remember {
         mutableStateOf<PreviewView?>(null)
