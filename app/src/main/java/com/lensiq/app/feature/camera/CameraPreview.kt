@@ -18,6 +18,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import androidx.camera.core.ImageAnalysis
 import java.util.concurrent.Executors
+import com.lensiq.app.feature.scene.MultiAIFrameAnalyser
+import com.lensiq.app.feature.scene.ObjectDetectorPipeline
+import com.lensiq.app.feature.scene.GeminiSceneAnalyser
 
 @Composable
 fun CameraPreview(modifier: Modifier = Modifier) {
@@ -52,34 +55,27 @@ fun CameraPreview(modifier: Modifier = Modifier) {
 
             val cameraExecutor = Executors.newSingleThreadExecutor()
 
-            var frameCount = 0L
+            val objectDetector = ObjectDetectorPipeline()
 
-            imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                try {
-                    frameCount++
-                    if (frameCount == 1L || frameCount % 30L == 0L) {
-                        Log.d(
-                            "LensIQFrame",
-                            "Frame: $frameCount | " +
-                                    "Size: ${imageProxy.width}x${imageProxy.height} | " +
-                                    "Rotation: ${imageProxy.imageInfo.rotationDegrees} | " +
-                                    "Timestamp: ${imageProxy.imageInfo.timestamp} | " +
-                                    "Format: ${imageProxy.format}"
-                        )
-                    }
-                } finally {
-                    imageProxy.close()
-                }
-            }
+            val geminiSceneAnalyser = GeminiSceneAnalyser()
+
+            val multiAIFrameAnalyser = MultiAIFrameAnalyser(
+                objectDetector = objectDetector,
+                geminiSceneAnalyser = geminiSceneAnalyser
+            )
 
             try {
+                imageAnalysis.setAnalyzer(
+                    cameraExecutor,
+                    multiAIFrameAnalyser
+                )
+
                 cameraProvider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
                     preview,
                     imageAnalysis
                 )
-
                 awaitCancellation()
 
             } finally {
