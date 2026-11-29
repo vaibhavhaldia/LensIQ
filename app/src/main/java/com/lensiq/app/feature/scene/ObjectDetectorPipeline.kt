@@ -13,7 +13,9 @@ class ObjectDetectorPipeline {
 
     private var detector: ObjectDetector? = null
 
-    private var frameCount = 0L
+    private val inferenceIntervalMs = 200L
+
+    private var lastSubmissionMs: Long? = null
 
     fun initialize(context: Context) {
 
@@ -33,10 +35,32 @@ class ObjectDetectorPipeline {
                 .setScoreThreshold(0.5f)
                 .setMaxResults(10)
                 .setResultListener { result, _ ->
+
+                    val latencyMs =
+                        SystemClock.uptimeMillis() - result.timestampMs()
+
                     Log.d(
                         "LensIQObject",
-                        "Detections: ${result.detections().size}"
+                        "Result | " +
+                                "Timestamp: ${result.timestampMs()} | " +
+                                "Objects: ${result.detections().size} | " +
+                                "Latency: $latencyMs ms"
                     )
+
+                    result.detections().forEach { detection ->
+
+                        val category = detection.categories().firstOrNull()
+
+                        if (category != null) {
+
+                            Log.d(
+                                "LensIQObject",
+                                "Label: ${category.categoryName()} | " +
+                                        "Score: ${category.score()} | " +
+                                        "Box: ${detection.boundingBox()}"
+                            )
+                        }
+                    }
                 }
                 .setErrorListener { error ->
                     Log.e("LensIQObject", "Inference failed", error)
@@ -62,27 +86,28 @@ class ObjectDetectorPipeline {
 
     fun process(imageProxy: ImageProxy) {
 
-        if (detector == null) return
-        frameCount++
+        val activeDetector = detector ?: return
+        val nowMs = SystemClock.uptimeMillis()
+        val previousMs = lastSubmissionMs
 
-        if (frameCount != 1L && frameCount % 30L != 0L) {
+        if (
+            previousMs != null &&
+            nowMs - previousMs < inferenceIntervalMs
+        ) {
             return
         }
 
-        val startTime = SystemClock.elapsedRealtimeNanos()
+        lastSubmissionMs = nowMs
         val mpImage = imageProxy.toMPImage()
-        val conversionMs =
-            (SystemClock.elapsedRealtimeNanos() - startTime) /
-                    1_000_000.0
 
         try {
+            activeDetector.detectAsync(
+                mpImage,
+                nowMs
+            )
             Log.d(
                 "LensIQObject",
-                "Frame: $frameCount | " +
-                        "Source: ${imageProxy.width}x${imageProxy.height} | " +
-                        "Rotation: ${imageProxy.imageInfo.rotationDegrees} | " +
-                        "MPImage: ${mpImage.width}x${mpImage.height} | " +
-                        "Conversion: $conversionMs ms"
+                "Submitted frame | Timestamp: $nowMs"
             )
         } finally {
             mpImage.close()
