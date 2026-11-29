@@ -108,6 +108,10 @@ fun CameraPreview(modifier: Modifier = Modifier) {
             )
 
             try {
+                cameraExecutor.execute {
+                    objectDetector.initialize(context.applicationContext)
+                }
+
                 imageAnalysis.setAnalyzer(
                     cameraExecutor,
                     multiAIFrameAnalyser
@@ -122,9 +126,16 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                 awaitCancellation()
 
             } finally {
-                imageAnalysis.clearAnalyzer()
-                cameraProvider.unbind(preview, imageAnalysis)
-                cameraExecutor.shutdown()
+                try {
+                    imageAnalysis.clearAnalyzer()
+                    cameraProvider.unbind(preview, imageAnalysis)
+
+                } finally {
+                    cameraExecutor.execute {
+                        objectDetector.close()
+                    }
+                    cameraExecutor.shutdown()
+                }
             }
 
         } catch (e: CancellationException) {
