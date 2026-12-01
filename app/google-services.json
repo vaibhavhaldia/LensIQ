@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1075150098424",
+    "project_id": "lensiq-a2791",
+    "storage_bucket": "lensiq-a2791.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1075150098424:android:5ce3b456145677f28d500d",
+        "android_client_info": {
+          "package_name": "com.lensiq.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCXUuku0OwTWokKZhknYsCF4HPCKvozb5A"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

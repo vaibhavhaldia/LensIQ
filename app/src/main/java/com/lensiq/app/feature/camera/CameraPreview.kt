@@ -26,6 +26,11 @@ import java.io.DataInputStream
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lensiq.app.feature.scene.DetectionState
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.unit.dp
 
 @Composable
 fun CameraPreview(modifier: Modifier = Modifier) {
@@ -79,6 +84,16 @@ fun CameraPreview(modifier: Modifier = Modifier) {
         mutableStateOf<String?>(null)
     }
 
+    val objectDetector = remember(
+        previewView,
+        lifecycleOwner
+    ) {
+        ObjectDetectorPipeline()
+    }
+
+    val detectionState by
+    objectDetector.detectionState.collectAsStateWithLifecycle()
+
     LaunchedEffect(previewView, lifecycleOwner) {
 
         val view = previewView ?: return@LaunchedEffect
@@ -97,8 +112,6 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                 .build()
 
             val cameraExecutor = Executors.newSingleThreadExecutor()
-
-            val objectDetector = ObjectDetectorPipeline()
 
             val geminiSceneAnalyser = GeminiSceneAnalyser()
 
@@ -163,7 +176,46 @@ fun CameraPreview(modifier: Modifier = Modifier) {
             },
             modifier = Modifier.fillMaxSize()
         )
+        val summary = when (val state = detectionState) {
 
+            DetectionState.Waiting ->
+                "Waiting for detection..."
+
+            is DetectionState.Ready -> {
+
+                val frame = state.frame
+
+                val labels = frame.objects
+                    .map { it.label }
+                    .distinct()
+                    .joinToString(", ")
+
+                if (frame.objects.isEmpty()) {
+                    "No objects detected"
+                } else {
+                    "${frame.objects.size} objects | " +
+                            "${frame.latencyMs} ms\n" +
+                            labels
+                }
+            }
+
+            is DetectionState.Error ->
+                state.message
+
+            DetectionState.Closed ->
+                "Detector stopped"
+        }
+
+        Text(
+            text = summary,
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(12.dp)
+        )
         errorMessage?.let { message ->
             Text(
                 text = message,
