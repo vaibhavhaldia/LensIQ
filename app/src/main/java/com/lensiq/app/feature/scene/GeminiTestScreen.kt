@@ -15,7 +15,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.os.SystemClock
 
 @Composable
 fun GeminiTestScreen(
@@ -130,8 +129,12 @@ fun GeminiTestScreen(
                 is SceneDescriptionState.Error ->
                     state.message
 
-                SceneDescriptionState.Stale ->
-                    "Scene description expired"
+                is SceneDescriptionState.Stale ->
+                    "Earlier snapshot — not current surroundings:\n" +
+                            state.snapshot.description
+
+                SceneDescriptionState.Queued ->
+                    "Waiting for an eligible camera frame"
             }
 
             Text("Scene description")

@@ -25,10 +25,13 @@ class GeminiFramePipeline(
         DISABLED,
         BUSY,
         RATE_LIMITED,
-        SNAPSHOT_FAILED
+        SNAPSHOT_FAILED,
+        NOT_REQUESTED
     }
 
-    private val client = GeminiSceneClient()
+    private val client by lazy {
+        GeminiSceneClient()
+    }
     private val session = GeminiRequestSession(parentScope)
 
     private val lock = Any()
@@ -48,6 +51,8 @@ class GeminiFramePipeline(
         MutableStateFlow<SceneDescriptionState>(
             SceneDescriptionState.Disabled
         )
+
+    private var captureRequested = false
 
     val sceneState: StateFlow<SceneDescriptionState> =
         _sceneState.asStateFlow()
@@ -88,6 +93,28 @@ class GeminiFramePipeline(
         }
     }
 
+    fun requestAnalysis() {
+        synchronized(lock) {
+
+            if (!cloudEnabled || !session.isActive) {
+                return
+            }
+
+            if (
+                captureRequested ||
+                _sceneState.value is SceneDescriptionState.Analysing
+            ) {
+                return
+            }
+
+            captureRequested = true
+
+            expiryJob?.cancel()
+
+            _sceneState.value = SceneDescriptionState.Queued
+        }
+    }
+
     internal fun trySubmit(
         rotationDegrees: Int = 0,
         snapshot: () -> Bitmap
@@ -95,6 +122,10 @@ class GeminiFramePipeline(
 
         if (!cloudEnabled || !session.isActive) {
             return@synchronized Submission.DISABLED
+        }
+
+        if (!captureRequested) {
+            return@synchronized Submission.NOT_REQUESTED
         }
 
         if (requestJob?.isCompleted == false) {
@@ -107,6 +138,8 @@ class GeminiFramePipeline(
         if (previous != null && now - previous < intervalMs) {
             return@synchronized Submission.RATE_LIMITED
         }
+
+        captureRequested = false
 
         expiryJob?.cancel()
 
@@ -130,6 +163,12 @@ class GeminiFramePipeline(
         }
 
         lastSubmissionMs = now
+
+        Log.i(
+            "LensIQGemini",
+            "Accepted: sampledAt=$now, " +
+                    "snapshotMs=${SystemClock.elapsedRealtime() - now}"
+        )
 
         _sceneState.value =
             SceneDescriptionState.Analysing(now)
@@ -166,12 +205,21 @@ class GeminiFramePipeline(
                 val remainingMs = maxSceneAgeMs - ageMs
 
                 if (remainingMs <= 0L) {
+                    Log.w(
+                        "LensIQGemini",
+                        "Result discarded: ageMs=$ageMs"
+                    )
                     _sceneState.value =
-                        SceneDescriptionState.Stale
+                        SceneDescriptionState.Stale(snapshot = result)
                     return
                 }
 
                 _sceneState.value = result
+                Log.i(
+                    "LensIQGemini",
+                    "Fresh result: latencyMs=${result.latencyMs}, " +
+                            "remainingValidityMs=$remainingMs"
+                )
 
                 expiryJob = session.launchRequest {
 
@@ -184,7 +232,7 @@ class GeminiFramePipeline(
                             _sceneState.value == result
                         ) {
                             _sceneState.value =
-                                SceneDescriptionState.Stale
+                                SceneDescriptionState.Stale(snapshot = result)
                         }
                     }
                 }

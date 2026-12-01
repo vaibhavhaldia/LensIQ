@@ -18,19 +18,22 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             LensIQTheme {
-//                Scaffold { innerPadding ->
-//                    CameraScreen(
-//                        modifier = Modifier.padding(innerPadding)
-//                    )
-//                }
                 Scaffold(
                     modifier = Modifier.fillMaxSize()
                 ) { innerPadding ->
 
-                    GeminiTestScreen(
+                    CameraScreen(
                         modifier = Modifier.padding(innerPadding)
                     )
                 }
+//                Scaffold(
+//                    modifier = Modifier.fillMaxSize()
+//                ) { innerPadding ->
+//
+//                    GeminiTestScreen(
+//                        modifier = Modifier.padding(innerPadding)
+//                    )
+//                }
             }
         }
     }

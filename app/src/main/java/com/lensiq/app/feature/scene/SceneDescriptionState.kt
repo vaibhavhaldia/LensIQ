@@ -24,5 +24,9 @@ sealed interface SceneDescriptionState {
         val message: String
     ) : SceneDescriptionState
 
-    data object Stale : SceneDescriptionState
+    data class Stale(
+        val snapshot: Ready
+    ) : SceneDescriptionState
+
+    data object Queued : SceneDescriptionState
 }

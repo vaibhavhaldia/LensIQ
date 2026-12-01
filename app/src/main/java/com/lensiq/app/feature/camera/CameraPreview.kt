@@ -20,17 +20,18 @@ import androidx.camera.core.ImageAnalysis
 import java.util.concurrent.Executors
 import com.lensiq.app.feature.scene.MultiAIFrameAnalyser
 import com.lensiq.app.feature.scene.ObjectDetectorPipeline
-import com.lensiq.app.feature.scene.GeminiSceneAnalyser
-import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
-import java.io.DataInputStream
-import java.io.IOException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lensiq.app.feature.scene.DetectionState
 import androidx.compose.foundation.background
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.lensiq.app.feature.scene.GeminiFramePipeline
 
 @Composable
 fun CameraPreview(modifier: Modifier = Modifier) {
@@ -38,46 +39,15 @@ fun CameraPreview(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    LaunchedEffect(context) {
-
-        withContext(Dispatchers.IO) {
-
-            try {
-                val modelName = "efficientdet_lite0_int8.tflite"
-
-                val header = ByteArray(8)
-
-                context.assets.open(modelName).use { stream ->
-                    DataInputStream(stream).readFully(header)
-                }
-
-                val identifier = String(
-                    header,
-                    4,
-                    4,
-                    Charsets.US_ASCII
-                )
-
-                Log.d(
-                    "LensIQModel",
-                    "MediaPipe API: ${ObjectDetector::class.java.name}"
-                )
-
-                if (identifier == "TFL3") {
-                    Log.d("LensIQModel", "Model asset found")
-                    Log.d("LensIQModel", "TFLite header verified: $identifier")
-                } else {
-                    Log.e("LensIQModel", "Unexpected model header: $identifier")
-                }
-
-            } catch (e: IOException) {
-                Log.e("LensIQModel", "Unable to read model asset", e)
-            }
-        }
-    }
-
     var previewView by remember {
         mutableStateOf<PreviewView?>(null)
+    }
+
+    var geminiPipeline by remember(
+        previewView,
+        lifecycleOwner
+    ) {
+        mutableStateOf<GeminiFramePipeline?>(null)
     }
 
     var errorMessage by remember {
@@ -113,12 +83,7 @@ fun CameraPreview(modifier: Modifier = Modifier) {
 
             val cameraExecutor = Executors.newSingleThreadExecutor()
 
-            val geminiSceneAnalyser = GeminiSceneAnalyser()
-
-            val multiAIFrameAnalyser = MultiAIFrameAnalyser(
-                objectDetector = objectDetector,
-                geminiSceneAnalyser = geminiSceneAnalyser
-            )
+            val gemini = GeminiFramePipeline(parentScope = this)
 
             try {
                 cameraExecutor.execute {
@@ -127,7 +92,10 @@ fun CameraPreview(modifier: Modifier = Modifier) {
 
                 imageAnalysis.setAnalyzer(
                     cameraExecutor,
-                    multiAIFrameAnalyser
+                    MultiAIFrameAnalyser(
+                        objectDetector,
+                        gemini
+                    )
                 )
 
                 cameraProvider.bindToLifecycle(
@@ -136,9 +104,15 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                     preview,
                     imageAnalysis
                 )
+                geminiPipeline = gemini
                 awaitCancellation()
 
             } finally {
+                gemini.close()
+
+                if (geminiPipeline === gemini) {
+                    geminiPipeline = null
+                }
                 try {
                     imageAnalysis.clearAnalyzer()
                     cameraProvider.unbind(preview, imageAnalysis)
@@ -158,6 +132,12 @@ fun CameraPreview(modifier: Modifier = Modifier) {
             errorMessage = "Unable to start camera"
         }
     }
+    LifecycleEventEffect(
+        Lifecycle.Event.ON_PAUSE,
+        lifecycleOwner = lifecycleOwner
+    ) {
+        geminiPipeline?.setCloudEnabled(false)
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
 
@@ -175,6 +155,24 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                 }
             },
             modifier = Modifier.fillMaxSize()
+        )
+        GeminiCloudControls(
+            pipeline = geminiPipeline,
+
+            onEnabledChange = { enabled ->
+
+                val isForeground = lifecycleOwner.lifecycle
+                    .currentState
+                    .isAtLeast(Lifecycle.State.RESUMED)
+
+                geminiPipeline?.setCloudEnabled(
+                    enabled && isForeground
+                )
+            },
+
+            modifier = Modifier.align(
+                Alignment.BottomCenter
+            )
         )
         val summary = when (val state = detectionState) {
 

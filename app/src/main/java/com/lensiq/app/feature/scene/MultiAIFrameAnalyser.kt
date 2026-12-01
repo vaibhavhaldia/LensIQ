@@ -5,28 +5,36 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 
 class MultiAIFrameAnalyser(
-    private val objectDetector: ObjectDetectorPipeline,
-    private val geminiSceneAnalyser: GeminiSceneAnalyser
+    private val objectDetectorPipeline: ObjectDetectorPipeline,
+    private val geminiFramePipeline: GeminiFramePipeline
 ) : ImageAnalysis.Analyzer {
 
-    override fun analyze(imageProxy: ImageProxy) {
+    override fun analyze(image: ImageProxy) {
 
         try {
 
             try {
-                objectDetector.process(imageProxy)
+                objectDetectorPipeline.process(image)
             } catch (e: Exception) {
-                Log.e("LensIQObject", "Object pipeline failed", e)
+                Log.e(
+                    "LensIQAnalyzer",
+                    "MediaPipe processing failed",
+                    e
+                )
             }
 
             try {
-                geminiSceneAnalyser.maybeProcess(imageProxy)
+                geminiFramePipeline.maybeProcess(image)
             } catch (e: Exception) {
-                Log.e("LensIQGemini", "Gemini pipeline failed", e)
+                Log.e(
+                    "LensIQAnalyzer",
+                    "Gemini processing failed",
+                    e
+                )
             }
 
         } finally {
-            imageProxy.close()
+            image.close()
         }
     }
 }
