@@ -14,6 +14,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 
 @Composable
 fun GeminiTestScreen(
@@ -24,12 +27,40 @@ fun GeminiTestScreen(
     val client = remember { GeminiSceneClient() }
     val scope = rememberCoroutineScope()
 
+    var session by remember {
+        mutableStateOf<GeminiRequestSession?>(null)
+    }
+
+    var requestJob by remember {
+        mutableStateOf<Job?>(null)
+    }
+
+    DisposableEffect(scope) {
+
+        val requestSession = GeminiRequestSession(scope)
+
+        session = requestSession
+
+        onDispose {
+            requestSession.close()
+
+            Log.d(
+                "LensIQGemini",
+                "Gemini session closed"
+            )
+        }
+    }
+
     var description by remember {
         mutableStateOf("Ready to analyse test image")
     }
 
     var isLoading by remember {
         mutableStateOf(false)
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        requestJob?.cancel()
     }
 
     Column(
@@ -43,13 +74,19 @@ fun GeminiTestScreen(
         Text("This sends gemini_test.jpg to Google.")
 
         Button(
-            enabled = !isLoading,
+            enabled = !isLoading && session != null,
             onClick = {
-                if (!isLoading) {
-                    isLoading = true
 
-                    scope.launch {
-                        description = "Analysing scene..."
+                val activeSession = session
+
+                if (
+                    activeSession != null &&
+                    requestJob?.isCompleted != false
+                ) {
+
+                    requestJob = activeSession.launchRequest {
+
+                        isLoading = true
 
                         try {
                             val start = SystemClock.elapsedRealtime()
@@ -76,8 +113,15 @@ fun GeminiTestScreen(
                             )
 
                         } catch (e: CancellationException) {
-                            throw e
 
+                            description = "Scene analysis cancelled"
+
+                            Log.d(
+                                "LensIQGemini",
+                                "Gemini request cancelled"
+                            )
+
+                            throw e
                         } catch (e: Exception) {
 
                             description = "Scene analysis failed: ${e.message}"
@@ -109,6 +153,14 @@ fun GeminiTestScreen(
                 if (isLoading) "Analysing..."
                 else "Analyse test image"
             )
+        }
+        Button(
+            enabled = isLoading,
+            onClick = {
+                requestJob?.cancel()
+            }
+        ) {
+            Text("Cancel analysis")
         }
         Text(description)
     }
