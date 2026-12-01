@@ -8,7 +8,6 @@ import kotlinx.coroutines.launch
 class GeminiRequestSession(
     parentScope: CoroutineScope
 ) {
-
     private val sessionJob = SupervisorJob(
         parentScope.coroutineContext[Job]
     )
@@ -16,6 +15,9 @@ class GeminiRequestSession(
     private val scope = CoroutineScope(
         parentScope.coroutineContext + sessionJob
     )
+
+    val isActive: Boolean
+        get() = sessionJob.isActive
 
     fun launchRequest(
         block: suspend CoroutineScope.() -> Unit

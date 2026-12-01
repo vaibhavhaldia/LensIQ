@@ -1,8 +1,7 @@
 package com.lensiq.app.feature.scene
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.os.SystemClock
-import android.util.Log
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -10,57 +9,62 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Job
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.os.SystemClock
 
 @Composable
 fun GeminiTestScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-
-    val client = remember { GeminiSceneClient() }
     val scope = rememberCoroutineScope()
 
-    var session by remember {
-        mutableStateOf<GeminiRequestSession?>(null)
+    var pipeline by remember {
+        mutableStateOf<GeminiFramePipeline?>(null)
     }
 
-    var requestJob by remember {
-        mutableStateOf<Job?>(null)
+    var bitmap by remember {
+        mutableStateOf<Bitmap?>(null)
+    }
+
+    var status by remember {
+        mutableStateOf("Loading test image")
     }
 
     DisposableEffect(scope) {
+        val instance = GeminiFramePipeline(scope)
 
-        val requestSession = GeminiRequestSession(scope)
-
-        session = requestSession
+        pipeline = instance
 
         onDispose {
-            requestSession.close()
-
-            Log.d(
-                "LensIQGemini",
-                "Gemini session closed"
-            )
+            instance.close()
         }
     }
 
-    var description by remember {
-        mutableStateOf("Ready to analyse test image")
-    }
-
-    var isLoading by remember {
-        mutableStateOf(false)
-    }
-
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        requestJob?.cancel()
+        pipeline?.setCloudEnabled(false)
+    }
+
+    LaunchedEffect(context) {
+        try {
+            bitmap = withContext(Dispatchers.IO) {
+                context.assets.open("gemini_test.jpg").use {
+                    requireNotNull(BitmapFactory.decodeStream(it))
+                }
+            }
+
+            status = "Ready"
+
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            status = "Image loading failed: ${e.message}"
+        }
     }
 
     Column(
@@ -70,98 +74,75 @@ fun GeminiTestScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
 
-        Text("LensIQ — Gemini test")
-        Text("This sends gemini_test.jpg to Google.")
+        Text("Gemini sampling test")
+
+        Text("Submit sends the test image to Google.")
 
         Button(
-            enabled = !isLoading && session != null,
+            enabled = bitmap != null && pipeline != null,
             onClick = {
+                val image = bitmap
+                val activePipeline = pipeline
 
-                val activeSession = session
+                if (image != null && activePipeline != null) {
 
-                if (
-                    activeSession != null &&
-                    requestJob?.isCompleted != false
-                ) {
+                    activePipeline.setCloudEnabled(true)
 
-                    requestJob = activeSession.launchRequest {
-
-                        isLoading = true
-
-                        try {
-                            val start = SystemClock.elapsedRealtime()
-
-                            val bitmap = withContext(Dispatchers.IO) {
-                                context.assets.open("gemini_test.jpg")
-                                    .use { stream ->
-                                        requireNotNull(
-                                            BitmapFactory.decodeStream(stream)
-                                        )
-                                    }
-                            }
-
-                            description = withContext(Dispatchers.Default) {
-                                client.describeScene(bitmap)
-                            }
-
-                            val elapsed =
-                                SystemClock.elapsedRealtime() - start
-
-                            Log.i(
-                                "LensIQGemini",
-                                "Scene analysis completed in $elapsed ms"
-                            )
-
-                        } catch (e: CancellationException) {
-
-                            description = "Scene analysis cancelled"
-
-                            Log.d(
-                                "LensIQGemini",
-                                "Gemini request cancelled"
-                            )
-
-                            throw e
-                        } catch (e: Exception) {
-
-                            description = "Scene analysis failed: ${e.message}"
-
-                            var cause: Throwable? = e
-                            var depth = 0
-
-                            while (cause != null) {
-
-                                Log.e(
-                                    "LensIQGemini",
-                                    "Exception [$depth]: " +
-                                            "${cause.javaClass.name} | ${cause.message}"
-                                )
-
-                                cause = cause.cause
-                                depth++
-                            }
-
-                            Log.e("LensIQGemini", "Full stack trace", e)
-                        } finally {
-                            isLoading = false
-                        }
-                    }
+                    status = activePipeline.trySubmit {
+                        image
+                    }.name
                 }
             }
         ) {
-            Text(
-                if (isLoading) "Analysing..."
-                else "Analyse test image"
-            )
+            Text("Submit test image")
         }
+
         Button(
-            enabled = isLoading,
             onClick = {
-                requestJob?.cancel()
+                pipeline?.setCloudEnabled(false)
+                status = "Cloud analysis disabled"
             }
         ) {
-            Text("Cancel analysis")
+            Text("Stop cloud analysis")
         }
-        Text(description)
+
+        Text("Submission: $status")
+
+        pipeline?.let { activePipeline ->
+
+            val sceneState by activePipeline.sceneState
+                .collectAsStateWithLifecycle()
+
+            val message = when (val state = sceneState) {
+
+                SceneDescriptionState.Disabled ->
+                    "Cloud analysis disabled"
+
+                SceneDescriptionState.Waiting ->
+                    "Waiting for an image"
+
+                is SceneDescriptionState.Analysing ->
+                    "Analysing scene..."
+
+                is SceneDescriptionState.Ready ->
+                    state.description
+
+                is SceneDescriptionState.Error ->
+                    state.message
+
+                SceneDescriptionState.Stale ->
+                    "Scene description expired"
+            }
+
+            Text("Scene description")
+
+            Text(message)
+
+            val ready = sceneState as? SceneDescriptionState.Ready
+
+            if (ready != null) {
+                Text("Latency: ${ready.latencyMs} ms")
+            }
+        }
     }
 }
