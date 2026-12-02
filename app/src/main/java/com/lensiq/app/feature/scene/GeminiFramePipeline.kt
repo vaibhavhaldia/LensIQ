@@ -89,7 +89,7 @@ class GeminiFramePipeline(
         return trySubmit(
             rotationDegrees = imageProxy.imageInfo.rotationDegrees
         ) {
-            imageProxy.toBitmap()
+            imageProxy.toViewportBitmap()
         }
     }
 

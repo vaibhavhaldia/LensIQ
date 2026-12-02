@@ -1,5 +1,8 @@
 package com.lensiq.app.feature.scene
 
+import androidx.camera.view.TransformExperimental
+import androidx.camera.view.transform.OutputTransform
+
 data class BoundingBox(
     val left: Float,
     val top: Float,
@@ -13,12 +16,16 @@ data class DetectedObject(
     val boundingBox: BoundingBox
 )
 
+@androidx.annotation.OptIn(
+    markerClass = [TransformExperimental::class]
+)
 data class DetectionFrame(
     val objects: List<DetectedObject>,
     val imageWidth: Int,
     val imageHeight: Int,
     val timestampMs: Long,
-    val latencyMs: Long
+    val latencyMs: Long,
+    val sourceTransform: OutputTransform? = null
 )
 
 sealed interface DetectionState {

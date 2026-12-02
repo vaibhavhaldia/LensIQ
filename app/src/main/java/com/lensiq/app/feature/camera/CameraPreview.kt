@@ -32,6 +32,9 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lensiq.app.feature.scene.GeminiFramePipeline
+import androidx.camera.core.UseCaseGroup
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun CameraPreview(modifier: Modifier = Modifier) {
@@ -85,6 +88,17 @@ fun CameraPreview(modifier: Modifier = Modifier) {
 
             val gemini = GeminiFramePipeline(parentScope = this)
 
+            val viewPort = withTimeoutOrNull(5_000L) {
+                var current = view.viewPort
+
+                while (current == null) {
+                    delay(16L)
+                    current = view.viewPort
+                }
+
+                current
+            } ?: error("Camera viewport is not ready")
+
             try {
                 cameraExecutor.execute {
                     objectDetector.initialize(context.applicationContext)
@@ -98,11 +112,16 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                     )
                 )
 
+                val useCaseGroup = UseCaseGroup.Builder()
+                    .setViewPort(viewPort)
+                    .addUseCase(preview)
+                    .addUseCase(imageAnalysis)
+                    .build()
+
                 cameraProvider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
-                    preview,
-                    imageAnalysis
+                    useCaseGroup
                 )
                 geminiPipeline = gemini
                 awaitCancellation()
@@ -148,6 +167,7 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                         PreviewView.ImplementationMode.COMPATIBLE
 
                     scaleType = PreviewView.ScaleType.FIT_CENTER
+//                    scaleType = PreviewView.ScaleType.FILL_CENTER  - somewhat fullscreen camera
 
                     contentDescription = "Live camera preview"
 
@@ -155,6 +175,12 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                 }
             },
             modifier = Modifier.fillMaxSize()
+        )
+        DetectionOverlay(
+            frame = (detectionState as? DetectionState.Ready)
+                ?.frame,
+            previewView = previewView,
+            modifier = Modifier.matchParentSize()
         )
         GeminiCloudControls(
             pipeline = geminiPipeline,

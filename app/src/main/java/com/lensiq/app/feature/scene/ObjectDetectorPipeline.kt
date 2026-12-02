@@ -12,8 +12,27 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import androidx.camera.view.TransformExperimental
+import androidx.camera.view.transform.ImageProxyTransformFactory
+import androidx.camera.view.transform.OutputTransform
 
+@androidx.annotation.OptIn(
+    markerClass = [TransformExperimental::class]
+)
 class ObjectDetectorPipeline {
+
+    private val transformFactory =
+        ImageProxyTransformFactory().apply {
+            setUsingCropRect(true)
+            setUsingRotationDegrees(true)
+        }
+
+    private val transformLock = Any()
+
+    private val pendingTransforms =
+        LinkedHashMap<Long, OutputTransform>()
+
+    private val maxPendingTransforms = 16
 
     private var detector: ObjectDetector? = null
 
@@ -36,6 +55,32 @@ class ObjectDetectorPipeline {
             } else {
                 state
             }
+        }
+    }
+
+    private fun rememberTransform(
+        timestampMs: Long,
+        transform: OutputTransform
+    ) {
+        synchronized(transformLock) {
+
+            pendingTransforms[timestampMs] = transform
+
+            while (
+                pendingTransforms.size > maxPendingTransforms
+            ) {
+                val oldest = pendingTransforms.keys.first()
+
+                pendingTransforms.remove(oldest)
+            }
+        }
+    }
+
+    private fun takeTransform(
+        timestampMs: Long
+    ): OutputTransform? {
+        return synchronized(transformLock) {
+            pendingTransforms.remove(timestampMs)
         }
     }
 
@@ -66,6 +111,9 @@ class ObjectDetectorPipeline {
                     val latencyMs =
                         SystemClock.uptimeMillis() - result.timestampMs()
 
+                    val sourceTransform =
+                        takeTransform(result.timestampMs())
+
                     metrics.recordResult(latencyMs)
 
                     val objects = result.detections().mapNotNull { detection ->
@@ -92,7 +140,8 @@ class ObjectDetectorPipeline {
                         imageWidth = inputImage.width,
                         imageHeight = inputImage.height,
                         timestampMs = result.timestampMs(),
-                        latencyMs = latencyMs
+                        latencyMs = latencyMs,
+                        sourceTransform = sourceTransform
                     )
 
                     publishState(
@@ -171,16 +220,36 @@ class ObjectDetectorPipeline {
 
         val mpImage = imageProxy.toMPImage()
 
-        val conversionMs =
-            (SystemClock.elapsedRealtimeNanos() -
-                    conversionStart) / 1_000_000.0
+//        val conversionMs =
+//            (SystemClock.elapsedRealtimeNanos() -
+//                    conversionStart) / 1_000_000.0
 
         try {
-            activeDetector.detectAsync(
-                mpImage,
-                nowMs
+
+            val sourceTransform =
+                transformFactory.getOutputTransform(imageProxy)
+
+            rememberTransform(
+                timestampMs = nowMs,
+                transform = sourceTransform
             )
-            metrics.recordSubmission(conversionMs)
+            Log.d(
+                "LensIQTransform",
+                "Buffer=${imageProxy.width}x${imageProxy.height}, " +
+                        "crop=${imageProxy.cropRect}, " +
+                        "rotation=${imageProxy.imageInfo.rotationDegrees}, " +
+                        "input=${mpImage.width}x${mpImage.height}"
+            )
+            activeDetector.detectAsync(mpImage, nowMs)
+
+            // Keep your existing submission metrics here.
+        } catch (e: Exception) {
+
+            takeTransform(nowMs)
+
+            // Keep your existing error handling.
+            throw e
+
         } finally {
             mpImage.close()
         }
@@ -196,6 +265,10 @@ class ObjectDetectorPipeline {
         lastSubmissionMs = null
 
         activeDetector?.close()
+
+        synchronized(transformLock) {
+            pendingTransforms.clear()
+        }
 
         Log.d("LensIQObject", "ObjectDetector closed")
     }
