@@ -14,6 +14,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.lensiq.app.feature.scene.DetectionFrame
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
 @androidx.annotation.OptIn(
     markerClass = [TransformExperimental::class]
@@ -35,6 +47,11 @@ fun DetectionOverlay(
     } else {
         null
     }
+
+    val textMeasurer = rememberTextMeasurer(
+        cacheSize = 64
+    )
+
 
     Canvas(
         modifier = modifier.clipToBounds()
@@ -63,26 +80,156 @@ fun DetectionOverlay(
             if (intersectsImage) {
 
                 mapper.mapRect(rect)
+                val isVisible = rect.intersect(
+                    0f,
+                    0f,
+                    size.width,
+                    size.height
+                )
 
-                if (rect.width() > 0f &&
+                if (isVisible &&
+                    rect.width() > 0f &&
                     rect.height() > 0f
                 ) {
+                    val detectionStyle = confidenceStyle(
+                        detection.confidence
+                    )
+
+                    val topLeft = Offset(
+                        rect.left,
+                        rect.top
+                    )
+
+                    val boxSize = Size(
+                        rect.width(),
+                        rect.height()
+                    )
+
+                    // Dark outline for contrast
                     drawRect(
-                        color = Color.Green,
-                        topLeft = Offset(
-                            rect.left,
-                            rect.top
-                        ),
-                        size = Size(
-                            rect.width(),
-                            rect.height()
-                        ),
+                        color = Color.Black.copy(alpha = 0.8f),
+                        topLeft = topLeft,
+                        size = boxSize,
+                        style = Stroke(width = (detectionStyle.strokeWidth + 2.dp).toPx())
+
+                    )
+
+                    // Confidence-based outline
+                    drawRect(
+                        color = detectionStyle.color,
+                        topLeft = topLeft,
+                        size = boxSize,
                         style = Stroke(
-                            width = 2.dp.toPx()
+                            width = detectionStyle.strokeWidth.toPx()
                         )
+                    )
+
+                    val confidencePercent =
+                        (detection.confidence * 100).roundToInt()
+
+                    val label =
+                        "${detection.label} $confidencePercent%"
+
+                    drawDetectionLabel(
+                        text = label,
+                        rect = rect,
+                        textMeasurer = textMeasurer
                     )
                 }
             }
         }
     }
+}
+
+private data class DetectionStyle(
+    val color: Color,
+    val strokeWidth: Dp
+)
+
+private fun confidenceStyle(
+    confidence: Float
+): DetectionStyle {
+    return when {
+        confidence >= 0.70f -> DetectionStyle(
+            color = Color(0xFF4ADE80),
+            strokeWidth = 3.dp
+        )
+
+        confidence >= 0.50f -> DetectionStyle(
+            color = Color(0xFFFBBF24),
+            strokeWidth = 2.dp
+        )
+
+        else -> DetectionStyle(
+            color = Color(0xFFE5E7EB),
+            strokeWidth = 1.dp
+        )
+    }
+}
+
+private fun DrawScope.drawDetectionLabel(
+    text: String,
+    rect: RectF,
+    textMeasurer: TextMeasurer
+) {
+    val paddingX = 6.dp.toPx()
+    val paddingY = 3.dp.toPx()
+
+    val maxTextWidth =
+        (size.width - paddingX * 2).toInt()
+
+    if (maxTextWidth <= 0) return
+
+    val textLayout = textMeasurer.measure(
+        text = text,
+        style = TextStyle(
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        constraints = Constraints(
+            maxWidth = maxTextWidth
+        )
+    )
+
+    val labelWidth =
+        textLayout.size.width + paddingX * 2
+
+    val labelHeight =
+        textLayout.size.height + paddingY * 2
+
+    if (labelHeight > size.height) return
+
+    val labelX = rect.left.coerceIn(
+        0f,
+        (size.width - labelWidth).coerceAtLeast(0f)
+    )
+
+    val preferredY = if (rect.top >= labelHeight) {
+        rect.top - labelHeight
+    } else {
+        rect.top
+    }
+
+    val labelY = preferredY.coerceIn(
+        0f,
+        size.height - labelHeight
+    )
+
+    drawRoundRect(
+        color = Color.Black.copy(alpha = 0.92f),
+        topLeft = Offset(labelX, labelY),
+        size = Size(labelWidth, labelHeight),
+        cornerRadius = CornerRadius(3.dp.toPx())
+    )
+
+    drawText(
+        textLayoutResult = textLayout,
+        topLeft = Offset(
+            labelX + paddingX,
+            labelY + paddingY
+        )
+    )
 }

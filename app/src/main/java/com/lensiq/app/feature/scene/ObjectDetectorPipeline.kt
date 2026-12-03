@@ -104,7 +104,7 @@ class ObjectDetectorPipeline {
             val options = ObjectDetector.ObjectDetectorOptions.builder()
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.LIVE_STREAM)
-                .setScoreThreshold(0.5f)
+                .setScoreThreshold(0.4f)
                 .setMaxResults(10)
                 .setResultListener { result, inputImage ->
 

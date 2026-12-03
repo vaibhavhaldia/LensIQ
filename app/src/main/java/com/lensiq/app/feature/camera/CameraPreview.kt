@@ -64,8 +64,10 @@ fun CameraPreview(modifier: Modifier = Modifier) {
         ObjectDetectorPipeline()
     }
 
-    val detectionState by
-    objectDetector.detectionState.collectAsStateWithLifecycle()
+    val detectionState by rememberStableDetectionState(
+        source = objectDetector.detectionState,
+        lifecycleOwner = lifecycleOwner
+    )
 
     LaunchedEffect(previewView, lifecycleOwner) {
 
