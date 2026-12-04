@@ -11,6 +11,7 @@ import java.util.Locale
 import java.util.UUID
 import android.util.Log
 import android.speech.tts.UtteranceProgressListener
+import android.os.SystemClock
 
 class TtsController(context: Context) {
 
@@ -34,6 +35,17 @@ class TtsController(context: Context) {
 
     private var activeUtteranceId: String? = null
 
+    private data class UtteranceTiming(
+        val utteranceId: String,
+        val submittedAtMs: Long,
+        val speechRate: Float?,
+        var startedAtMs: Long? = null
+    )
+
+    private var activeTiming: UtteranceTiming? = null
+
+    private var configuredSpeechRate: Float? = null
+
 
     init {
         requireMainThread()
@@ -56,12 +68,22 @@ class TtsController(context: Context) {
         return object : UtteranceProgressListener() {
 
             override fun onStart(utteranceId: String) {
+
+                val startedAtMs = SystemClock.elapsedRealtime()
+
                 handler.post {
 
                     if (
                         isCurrentUtterance(utteranceId) &&
                         _speechState.value is SpeechState.Queued
                     ) {
+
+                        val timing = activeTiming
+
+                        if (timing?.utteranceId == utteranceId) {
+                            timing.startedAtMs = startedAtMs
+                        }
+
                         _speechState.value =
                             SpeechState.Speaking(utteranceId)
 
@@ -71,7 +93,19 @@ class TtsController(context: Context) {
             }
 
             override fun onDone(utteranceId: String) {
+
+                val completedAtMs = SystemClock.elapsedRealtime()
+
                 handler.post {
+
+                    if (isCurrentUtterance(utteranceId)) {
+
+                        logSpeechMetrics(
+                            utteranceId,
+                            completedAtMs
+                        )
+                    }
+
                     finishUtterance(
                         utteranceId,
                         SpeechState.Completed(utteranceId)
@@ -116,6 +150,49 @@ class TtsController(context: Context) {
         }
     }
 
+    private fun logSpeechMetrics(
+        utteranceId: String,
+        completedAtMs: Long
+    ) {
+        requireMainThread()
+
+        val timing = activeTiming ?: return
+
+        if (timing.utteranceId != utteranceId) return
+
+        val startedAtMs = timing.startedAtMs
+
+        if (
+            startedAtMs == null ||
+            startedAtMs < timing.submittedAtMs ||
+            completedAtMs < startedAtMs
+        ) {
+            Log.w(
+                "LensIQTTSMetrics",
+                "Incomplete or invalid timing: $utteranceId"
+            )
+            return
+        }
+
+        val startupLatencyMs =
+            startedAtMs - timing.submittedAtMs
+
+        val durationMs =
+            completedAtMs - startedAtMs
+
+        val endToEndMs =
+            completedAtMs - timing.submittedAtMs
+
+        Log.i(
+            "LensIQTTSMetrics",
+            "id=$utteranceId, " +
+                    "rate=${timing.speechRate ?: "default"}, " +
+                    "startupMs=$startupLatencyMs, " +
+                    "durationMs=$durationMs, " +
+                    "endToEndMs=$endToEndMs"
+        )
+    }
+
     private fun isCurrentUtterance(
         utteranceId: String
     ): Boolean {
@@ -138,6 +215,8 @@ class TtsController(context: Context) {
         }
 
         activeUtteranceId = null
+        activeTiming = null
+
         _speechState.value = finalState
 
         Log.d(
@@ -195,6 +274,23 @@ class TtsController(context: Context) {
         )
     }
 
+    fun setPitch(pitch: Float): Boolean {
+        requireMainThread()
+
+        if (
+            closed ||
+            _state.value !is TtsState.Ready ||
+            pitch !in 0.5f..2.0f
+        ) {
+            return false
+        }
+
+        val tts = engine ?: return false
+
+        return tts.setPitch(pitch) ==
+                TextToSpeech.SUCCESS
+    }
+
     fun setSpeechRate(rate: Float): Boolean {
         requireMainThread()
 
@@ -208,8 +304,14 @@ class TtsController(context: Context) {
 
         val tts = engine ?: return false
 
-        return tts.setSpeechRate(rate) ==
-                TextToSpeech.SUCCESS
+        val accepted =
+            tts.setSpeechRate(rate) == TextToSpeech.SUCCESS
+
+        if (accepted) {
+            configuredSpeechRate = rate
+        }
+
+        return accepted
     }
 
     fun setForeground(active: Boolean) {
@@ -250,6 +352,12 @@ class TtsController(context: Context) {
 
         val utteranceId = UUID.randomUUID().toString()
 
+        val timing = UtteranceTiming(
+            utteranceId = utteranceId,
+            submittedAtMs = SystemClock.elapsedRealtime(),
+            speechRate = configuredSpeechRate
+        )
+
         val result = tts.speak(
             text,
             TextToSpeech.QUEUE_FLUSH,
@@ -270,6 +378,7 @@ class TtsController(context: Context) {
         }
 
         activeUtteranceId = utteranceId
+        activeTiming = timing
 
         _speechState.value =
             SpeechState.Queued(utteranceId)
@@ -320,6 +429,7 @@ class TtsController(context: Context) {
         foreground = false
 
         activeUtteranceId = null
+        activeTiming = null
         _speechState.value = SpeechState.Idle
 
         val tts = engine

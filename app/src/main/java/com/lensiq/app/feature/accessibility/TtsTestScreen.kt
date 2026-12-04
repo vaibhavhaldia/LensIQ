@@ -13,6 +13,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.Slider
 import java.util.Locale
+import com.lensiq.app.feature.scene.BoundingBox
+import com.lensiq.app.feature.scene.DetectedObject
 
 @Composable
 fun TtsTestScreen(
@@ -69,6 +71,12 @@ fun TtsTestScreen(
     }
 
     val activeController = controller
+
+    val narrator = remember(activeController) {
+        activeController?.let {
+            AccessibilityNarrator(it)
+        }
+    }
 
     var speechRate by remember(activeController) {
         mutableFloatStateOf(1.0f)
@@ -252,5 +260,63 @@ fun TtsTestScreen(
         }
 
         Text(status)
+
+        Button(
+            enabled = isReady,
+            onClick = {
+                val accepted = narrator?.maybeNarrate(
+                    sceneDescription = null,
+                    detections = listOf(
+                        testDetection("bottle")
+                    ),
+                    accessibilityMode = true
+                ) == true
+
+                status = if (accepted) {
+                    "Narration accepted"
+                } else {
+                    "Narration suppressed"
+                }
+            }
+        ) {
+            Text("Test bottle detection")
+        }
+
+        Button(
+            enabled = isReady,
+            onClick = {
+                val accepted = narrator?.maybeNarrate(
+                    sceneDescription = null,
+                    detections = listOf(
+                        testDetection("bottle"),
+                        testDetection("person")
+                    ),
+                    accessibilityMode = true
+                ) == true
+
+                status = if (accepted) {
+                    "Narration accepted"
+                } else {
+                    "Narration suppressed"
+                }
+            }
+        ) {
+            Text("Test bottle and person")
+        }
     }
+}
+private fun testDetection(
+    label: String
+): DetectedObject {
+
+    return DetectedObject(
+        label = label,
+        confidence = 0.9f,
+        boundingBox = BoundingBox(
+            left = 0f,
+            top = 0f,
+            right = 100f,
+            bottom = 100f
+        )
+    )
 }

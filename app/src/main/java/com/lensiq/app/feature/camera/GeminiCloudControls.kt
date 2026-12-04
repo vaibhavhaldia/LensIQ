@@ -15,6 +15,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lensiq.app.feature.scene.GeminiFramePipeline
 import com.lensiq.app.feature.scene.SceneDescriptionState
 import androidx.compose.material3.Button
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 @Composable
 fun GeminiCloudControls(

@@ -35,6 +35,8 @@ import com.lensiq.app.feature.scene.GeminiFramePipeline
 import androidx.camera.core.UseCaseGroup
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import com.lensiq.app.feature.accessibility.LiveDetectionNarration
+import androidx.compose.material3.Button
 
 @Composable
 fun CameraPreview(modifier: Modifier = Modifier) {
@@ -64,9 +66,19 @@ fun CameraPreview(modifier: Modifier = Modifier) {
         ObjectDetectorPipeline()
     }
 
+    var accessibilityMode by remember {
+        mutableStateOf(false)
+    }
+
     val detectionState by rememberStableDetectionState(
         source = objectDetector.detectionState,
         lifecycleOwner = lifecycleOwner
+    )
+
+    LiveDetectionNarration(
+        source = objectDetector.detectionState,
+        lifecycleOwner = lifecycleOwner,
+        enabled = accessibilityMode
     )
 
     LaunchedEffect(previewView, lifecycleOwner) {
@@ -86,10 +98,6 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                 )
                 .build()
 
-            val cameraExecutor = Executors.newSingleThreadExecutor()
-
-            val gemini = GeminiFramePipeline(parentScope = this)
-
             val viewPort = withTimeoutOrNull(5_000L) {
                 var current = view.viewPort
 
@@ -100,7 +108,9 @@ fun CameraPreview(modifier: Modifier = Modifier) {
 
                 current
             } ?: error("Camera viewport is not ready")
+            val cameraExecutor = Executors.newSingleThreadExecutor()
 
+            val gemini = GeminiFramePipeline(parentScope = this)
             try {
                 cameraExecutor.execute {
                     objectDetector.initialize(context.applicationContext)
@@ -184,24 +194,48 @@ fun CameraPreview(modifier: Modifier = Modifier) {
             previewView = previewView,
             modifier = Modifier.matchParentSize()
         )
-        GeminiCloudControls(
-            pipeline = geminiPipeline,
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(12.dp),
 
-            onEnabledChange = { enabled ->
+            horizontalAlignment = Alignment.CenterHorizontally,
 
-                val isForeground = lifecycleOwner.lifecycle
-                    .currentState
-                    .isAtLeast(Lifecycle.State.RESUMED)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
 
-                geminiPipeline?.setCloudEnabled(
-                    enabled && isForeground
+            Button(
+                onClick = {
+                    accessibilityMode = !accessibilityMode
+                }
+            ) {
+                Text(
+                    if (accessibilityMode) {
+                        "Turn audio descriptions off"
+                    } else {
+                        "Turn audio descriptions on"
+                    }
                 )
-            },
+            }
 
-            modifier = Modifier.align(
-                Alignment.BottomCenter
+            GeminiCloudControls(
+                pipeline = geminiPipeline,
+
+                onEnabledChange = { enabled ->
+
+                    val isForeground = lifecycleOwner.lifecycle
+                        .currentState
+                        .isAtLeast(Lifecycle.State.RESUMED)
+
+                    geminiPipeline?.setCloudEnabled(
+                        enabled && isForeground
+                    )
+                },
+
+                modifier = Modifier.fillMaxWidth()
             )
-        )
+        }
         val summary = when (val state = detectionState) {
 
             DetectionState.Waiting ->
@@ -231,7 +265,6 @@ fun CameraPreview(modifier: Modifier = Modifier) {
             DetectionState.Closed ->
                 "Detector stopped"
         }
-
         Text(
             text = summary,
             color = MaterialTheme.colorScheme.onSurface,
