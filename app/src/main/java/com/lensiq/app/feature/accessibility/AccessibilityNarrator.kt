@@ -19,7 +19,9 @@ class AccessibilityNarrator(
     fun maybeNarrate(
         sceneDescription: String?,
         detections: List<DetectedObject>?,
-        accessibilityMode: Boolean
+        accessibilityMode: Boolean,
+        repeatSceneDescription: Boolean = false,
+        geminiContext: GeminiSpeechContext? = null
     ): Boolean {
 
         if (!accessibilityMode) return false
@@ -45,7 +47,9 @@ class AccessibilityNarrator(
 
         val sceneChanged =
             description != null &&
-                    description != lastSpokenDescription
+                    (
+                        repeatSceneDescription || description != lastSpokenDescription
+                    )
 
         if (!objectsChanged && !sceneChanged) {
             return false
@@ -90,7 +94,8 @@ class AccessibilityNarrator(
 
         val accepted = tts.speak(
             text = spokenText,
-            replaceCurrent = false
+            replaceCurrent = false,
+            geminiContext = geminiContext
         )
 
         if (accepted) {

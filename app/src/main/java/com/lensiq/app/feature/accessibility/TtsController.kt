@@ -39,6 +39,7 @@ class TtsController(context: Context) {
         val utteranceId: String,
         val submittedAtMs: Long,
         val speechRate: Float?,
+        val geminiContext: GeminiSpeechContext? = null,
         var startedAtMs: Long? = null
     )
 
@@ -191,6 +192,69 @@ class TtsController(context: Context) {
                     "durationMs=$durationMs, " +
                     "endToEndMs=$endToEndMs"
         )
+        logGeminiSpeechMetrics(
+            timing = timing,
+            startedAtMs = startedAtMs,
+            completedAtMs = completedAtMs
+        )
+    }
+
+    private fun logGeminiSpeechMetrics(
+        timing: UtteranceTiming,
+        startedAtMs: Long,
+        completedAtMs: Long
+    ) {
+        requireMainThread()
+
+        val scene = timing.geminiContext ?: return
+
+        val submittedAtMs = timing.submittedAtMs
+
+        if (
+            scene.sampledAtMs > scene.receivedAtMs ||
+            scene.receivedAtMs > submittedAtMs ||
+            submittedAtMs > startedAtMs ||
+            startedAtMs > completedAtMs
+        ) {
+            Log.w(
+                "LensIQGeminiMetrics",
+                "Invalid timestamps: ${timing.utteranceId}"
+            )
+            return
+        }
+
+        val cloudLatencyMs =
+            scene.receivedAtMs - scene.sampledAtMs
+
+        val admissionDelayMs =
+            submittedAtMs - scene.receivedAtMs
+
+        val startupLatencyMs =
+            startedAtMs - submittedAtMs
+
+        val sceneToSpeechMs =
+            startedAtMs - scene.sampledAtMs
+
+        val durationMs =
+            completedAtMs - startedAtMs
+
+        val sceneAgeAtCompletionMs =
+            completedAtMs - scene.sampledAtMs
+
+        Log.i(
+            "LensIQGeminiMetrics",
+            "outcome=COMPLETED, " +
+                    "id=${timing.utteranceId}, " +
+                    "sampledAtMs=${scene.sampledAtMs}, " +
+                    "chars=${scene.descriptionChars}, " +
+                    "rate=${timing.speechRate}, " +
+                    "cloudMs=$cloudLatencyMs, " +
+                    "admissionMs=$admissionDelayMs, " +
+                    "startupMs=$startupLatencyMs, " +
+                    "sceneToSpeechMs=$sceneToSpeechMs, " +
+                    "durationMs=$durationMs, " +
+                    "sceneAgeAtCompletionMs=$sceneAgeAtCompletionMs"
+        )
     }
 
     private fun isCurrentUtterance(
@@ -212,6 +276,27 @@ class TtsController(context: Context) {
                 "Ignored obsolete callback: $utteranceId"
             )
             return
+        }
+
+        val timing = activeTiming
+
+        val outcome = when (finalState) {
+            is SpeechState.Stopped -> "STOPPED"
+            is SpeechState.Failed -> "FAILED"
+            else -> null
+        }
+
+        if (
+            timing?.utteranceId == utteranceId &&
+            timing.geminiContext != null &&
+            outcome != null
+        ) {
+            Log.i(
+                "LensIQGeminiMetrics",
+                "outcome=$outcome, " +
+                        "id=$utteranceId, " +
+                        "sampledAtMs=${timing.geminiContext.sampledAtMs}"
+            )
         }
 
         activeUtteranceId = null
@@ -328,7 +413,8 @@ class TtsController(context: Context) {
 
     fun speak(
         text: String,
-        replaceCurrent: Boolean = true
+        replaceCurrent: Boolean = true,
+        geminiContext: GeminiSpeechContext? = null
     ): Boolean {
 
         requireMainThread()
@@ -355,7 +441,8 @@ class TtsController(context: Context) {
         val timing = UtteranceTiming(
             utteranceId = utteranceId,
             submittedAtMs = SystemClock.elapsedRealtime(),
-            speechRate = configuredSpeechRate
+            speechRate = configuredSpeechRate,
+            geminiContext = geminiContext
         )
 
         val result = tts.speak(

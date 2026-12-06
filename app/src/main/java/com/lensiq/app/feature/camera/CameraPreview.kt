@@ -35,7 +35,7 @@ import com.lensiq.app.feature.scene.GeminiFramePipeline
 import androidx.camera.core.UseCaseGroup
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
-import com.lensiq.app.feature.accessibility.LiveDetectionNarration
+import com.lensiq.app.feature.accessibility.LiveAccessibilityNarration
 import androidx.compose.material3.Button
 
 @Composable
@@ -75,8 +75,9 @@ fun CameraPreview(modifier: Modifier = Modifier) {
         lifecycleOwner = lifecycleOwner
     )
 
-    LiveDetectionNarration(
+    LiveAccessibilityNarration(
         source = objectDetector.detectionState,
+        sceneSource = geminiPipeline?.sceneState,
         lifecycleOwner = lifecycleOwner,
         enabled = accessibilityMode
     )

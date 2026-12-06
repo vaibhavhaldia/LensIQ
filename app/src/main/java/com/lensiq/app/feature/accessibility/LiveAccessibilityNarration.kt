@@ -1,0 +1,293 @@
+package com.lensiq.app.feature.accessibility
+
+import android.os.SystemClock
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.lensiq.app.feature.scene.DetectionState
+import kotlinx.coroutines.flow.StateFlow
+import com.lensiq.app.feature.scene.DetectedObject
+import com.lensiq.app.feature.scene.SceneDescriptionState
+import android.util.Log
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+
+private const val DETECTION_TTL_MS = 500L
+
+private const val SCENE_TTL_MS = 10_000L
+private const val RECHECK_INTERVAL_MS = 250L
+
+private fun narrationTicks(): Flow<Unit> = flow {
+    while (true) {
+        emit(Unit)
+        delay(RECHECK_INTERVAL_MS)
+    }
+}
+
+@Composable
+internal fun LiveAccessibilityNarration(
+    source: StateFlow<DetectionState>,
+    sceneSource: StateFlow<SceneDescriptionState>?,
+    lifecycleOwner: LifecycleOwner,
+    enabled: Boolean
+) {
+
+    if (!enabled) return
+
+    val context = LocalContext.current
+
+    var controller by remember(
+        context,
+        lifecycleOwner,
+        source
+    ) {
+        mutableStateOf<TtsController?>(null)
+    }
+
+    DisposableEffect(context, lifecycleOwner, source) {
+
+        val instance = TtsController(context)
+
+        controller = instance
+
+        val lifecycle = lifecycleOwner.lifecycle
+
+        val observer = LifecycleEventObserver { _, _ ->
+
+            instance.setForeground(
+                lifecycle.currentState
+                    .isAtLeast(Lifecycle.State.RESUMED)
+            )
+        }
+
+        lifecycle.addObserver(observer)
+
+        instance.setForeground(
+            lifecycle.currentState
+                .isAtLeast(Lifecycle.State.RESUMED)
+        )
+
+        onDispose {
+            lifecycle.removeObserver(observer)
+            instance.close()
+        }
+    }
+
+    val activeController = controller
+
+    LaunchedEffect(
+        activeController,
+        source,
+        sceneSource,
+        lifecycleOwner
+    ) {
+
+        val tts = activeController
+            ?: return@LaunchedEffect
+
+        lifecycleOwner.lifecycle.repeatOnLifecycle(
+            Lifecycle.State.RESUMED
+        ) {
+
+            val narrator = AccessibilityNarrator(tts)
+            val gate = StableDetectionGate()
+
+            val resumedAtUptime = SystemClock.uptimeMillis()
+            val resumedAtElapsed = SystemClock.elapsedRealtime()
+
+            var lastProcessedFrameMs: Long? = null
+
+            var stableObjects: List<DetectedObject>? = null
+
+            var lastNarratedSceneMs: Long? = null
+            var lastReportedStaleSceneMs: Long? = null
+
+            var localSpeechActive = false
+
+            val scenes: Flow<SceneDescriptionState> =
+                sceneSource ?: flowOf(
+                    SceneDescriptionState.Disabled
+                )
+
+            combine(
+                source,
+                scenes,
+                tts.state,
+                tts.speechState,
+                narrationTicks()
+            ) { _, _, _, _, _ ->
+                Unit
+            }.collect {
+
+                val detection = source.value
+
+                // 1. Maintain fresh, stable local detections.
+
+                if (detection is DetectionState.Ready) {
+
+                    val frame = detection.frame
+
+                    val age = SystemClock.uptimeMillis() -
+                            frame.timestampMs
+
+                    if (
+                        frame.timestampMs < resumedAtUptime ||
+                        age !in 0L until DETECTION_TTL_MS
+                    ) {
+                        gate.invalidate()
+                        stableObjects = null
+                        lastProcessedFrameMs = null
+
+                    } else if (
+                        frame.timestampMs != lastProcessedFrameMs
+                    ) {
+                        lastProcessedFrameMs = frame.timestampMs
+
+                        stableObjects = gate.update(
+                            detections = frame.objects,
+                            timestampMs = frame.timestampMs
+                        )
+                    }
+
+                } else {
+                    gate.invalidate()
+                    stableObjects = null
+                    lastProcessedFrameMs = null
+                }
+
+                // 2. Reconcile playback ownership.
+
+                if (!tts.speechState.value.isBusy) {
+                    localSpeechActive = false
+                }
+
+                // 3. Determine whether Gemini has priority.
+
+                val scene = sceneSource?.value
+                    ?: SceneDescriptionState.Disabled
+
+                val readyScene =
+                    scene as? SceneDescriptionState.Ready
+
+                val sceneAge = readyScene?.let {
+                    SystemClock.elapsedRealtime() -
+                            it.sampledAtMs
+                }
+
+                val observedScene = when (scene) {
+
+                    is SceneDescriptionState.Ready ->
+                        scene
+
+                    is SceneDescriptionState.Stale ->
+                        scene.snapshot
+
+                    else -> null
+                }
+
+                if (observedScene != null) {
+
+                    val age = SystemClock.elapsedRealtime() -
+                            observedScene.sampledAtMs
+
+                    val expired =
+                        scene is SceneDescriptionState.Stale ||
+                                age >= SCENE_TTL_MS
+
+                    if (
+                        expired &&
+                        observedScene.sampledAtMs >= resumedAtElapsed &&
+                        observedScene.sampledAtMs != lastNarratedSceneMs &&
+                        observedScene.sampledAtMs != lastReportedStaleSceneMs
+                    ) {
+
+                        Log.i(
+                            "LensIQGeminiMetrics",
+                            "outcome=EXPIRED_BEFORE_ADMISSION, " +
+                                    "sampledAtMs=${observedScene.sampledAtMs}, " +
+                                    "cloudMs=${
+                                        observedScene.receivedAtMs -
+                                                observedScene.sampledAtMs
+                                    }, " +
+                                    "ageMs=$age, " +
+                                    "chars=${observedScene.description.length}"
+                        )
+
+                        lastReportedStaleSceneMs =
+                            observedScene.sampledAtMs
+                    }
+                }
+
+                val freshScene = readyScene?.takeIf {
+
+                    sceneAge != null &&
+                            sceneAge in 0L until SCENE_TTL_MS &&
+                            it.sampledAtMs >= resumedAtElapsed &&
+                            it.description.isNotBlank() &&
+                            it.sampledAtMs != lastNarratedSceneMs
+                }
+
+                val cloudPending =
+                    scene == SceneDescriptionState.Queued ||
+                            scene is SceneDescriptionState.Analysing
+
+                // 4. Reserve narration for a Gemini request.
+
+                if (cloudPending || freshScene != null) {
+
+                    if (localSpeechActive && tts.stop()) {
+                        localSpeechActive = false
+                    }
+
+                    if (freshScene != null) {
+
+                        val geminiContext = GeminiSpeechContext(
+                            sampledAtMs = freshScene.sampledAtMs,
+                            receivedAtMs = freshScene.receivedAtMs,
+                            descriptionChars = freshScene.description.length
+                        )
+
+                        val accepted = narrator.maybeNarrate(
+                            sceneDescription =
+                                "Recent scene. ${freshScene.description}",
+
+                            detections = null,
+                            accessibilityMode = true,
+                            repeatSceneDescription = true,
+                            geminiContext = geminiContext
+                        )
+
+                        if (accepted) {
+                            lastNarratedSceneMs =
+                                freshScene.sampledAtMs
+                        }
+                    }
+
+                    return@collect
+                }
+
+                // 5. Otherwise, evaluate local narration.
+
+                val objects = stableObjects
+                    ?: return@collect
+
+                val accepted = narrator.maybeNarrate(
+                    sceneDescription = null,
+                    detections = objects,
+                    accessibilityMode = true
+                )
+
+                if (accepted) {
+                    localSpeechActive = true
+                }
+            }
+        }
+    }
+}
+
