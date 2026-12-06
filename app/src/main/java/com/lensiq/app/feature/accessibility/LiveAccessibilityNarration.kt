@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private const val DETECTION_TTL_MS = 500L
 
@@ -35,10 +36,16 @@ internal fun LiveAccessibilityNarration(
     source: StateFlow<DetectionState>,
     sceneSource: StateFlow<SceneDescriptionState>?,
     lifecycleOwner: LifecycleOwner,
-    enabled: Boolean
+    enabled: Boolean,
+    onStatusChange: (String) -> Unit
 ) {
 
-    if (!enabled) return
+    if (!enabled) {
+        SideEffect {
+            onStatusChange("Audio descriptions off")
+        }
+        return
+    }
 
     val context = LocalContext.current
 
@@ -80,6 +87,31 @@ internal fun LiveAccessibilityNarration(
     }
 
     val activeController = controller
+
+    val engineState = if (activeController != null) {
+        activeController.state
+            .collectAsStateWithLifecycle()
+            .value
+    } else {
+        TtsState.Initializing
+    }
+
+    val speechState = if (activeController != null) {
+        activeController.speechState
+            .collectAsStateWithLifecycle()
+            .value
+    } else {
+        SpeechState.Idle
+    }
+
+    val status = narrationStatusText(
+        engineState,
+        speechState
+    )
+
+    SideEffect {
+        onStatusChange(status)
+    }
 
     LaunchedEffect(
         activeController,
@@ -291,3 +323,53 @@ internal fun LiveAccessibilityNarration(
     }
 }
 
+private fun narrationStatusText(
+    engineState: TtsState,
+    speechState: SpeechState
+): String {
+
+    return when (engineState) {
+
+        TtsState.Initializing ->
+            "Initializing speech engine"
+
+        is TtsState.Unavailable ->
+            "Speech unavailable: ${engineState.message}"
+
+        TtsState.Closed ->
+            "Speech engine closed"
+
+        is TtsState.Ready -> {
+
+            when {
+
+                engineState.requiresNetwork == true ->
+                    "An offline speech voice is required"
+
+                engineState.requiresNetwork == null ->
+                    "Speech voice capability is unknown"
+
+                else -> when (speechState) {
+
+                    SpeechState.Idle ->
+                        "Audio narration ready"
+
+                    is SpeechState.Queued ->
+                        "Preparing narration"
+
+                    is SpeechState.Speaking ->
+                        "Speaking"
+
+                    is SpeechState.Completed ->
+                        "Narration completed"
+
+                    is SpeechState.Stopped ->
+                        "Narration stopped"
+
+                    is SpeechState.Failed ->
+                        "Unable to play narration"
+                }
+            }
+        }
+    }
+}

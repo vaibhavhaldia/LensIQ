@@ -37,6 +37,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import com.lensiq.app.feature.accessibility.LiveAccessibilityNarration
 import androidx.compose.material3.Button
+import com.lensiq.app.feature.accessibility.AccessibilityToggle
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+
+import com.lensiq.app.feature.accessibility.detectionAccessibilityDescription
 
 @Composable
 fun CameraPreview(modifier: Modifier = Modifier) {
@@ -70,6 +75,10 @@ fun CameraPreview(modifier: Modifier = Modifier) {
         mutableStateOf(false)
     }
 
+    var narrationStatus by remember {
+        mutableStateOf("Audio descriptions off")
+    }
+
     val detectionState by rememberStableDetectionState(
         source = objectDetector.detectionState,
         lifecycleOwner = lifecycleOwner
@@ -79,7 +88,10 @@ fun CameraPreview(modifier: Modifier = Modifier) {
         source = objectDetector.detectionState,
         sceneSource = geminiPipeline?.sceneState,
         lifecycleOwner = lifecycleOwner,
-        enabled = accessibilityMode
+        enabled = accessibilityMode,
+        onStatusChange = { status ->
+            narrationStatus = status
+        }
     )
 
     LaunchedEffect(previewView, lifecycleOwner) {
@@ -206,17 +218,28 @@ fun CameraPreview(modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
 
-            Button(
-                onClick = {
-                    accessibilityMode = !accessibilityMode
-                }
-            ) {
+            AccessibilityToggle(
+                isEnabled = accessibilityMode,
+                onToggle = { enabled ->
+                    accessibilityMode = enabled
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (accessibilityMode) {
+
                 Text(
-                    if (accessibilityMode) {
-                        "Turn audio descriptions off"
-                    } else {
-                        "Turn audio descriptions on"
-                    }
+                    text = narrationStatus,
+
+                    color = MaterialTheme.colorScheme.onSurface,
+
+                    style = MaterialTheme.typography.bodySmall,
+
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            MaterialTheme.colorScheme.surface
+                        )
+                        .padding(12.dp)
                 )
             }
 
@@ -266,6 +289,9 @@ fun CameraPreview(modifier: Modifier = Modifier) {
             DetectionState.Closed ->
                 "Detector stopped"
         }
+        val accessibleSummary =
+            detectionAccessibilityDescription(detectionState)
+
         Text(
             text = summary,
             color = MaterialTheme.colorScheme.onSurface,
@@ -275,6 +301,9 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
                 .padding(12.dp)
+                .clearAndSetSemantics {
+                    contentDescription = accessibleSummary
+                }
         )
         errorMessage?.let { message ->
             Text(

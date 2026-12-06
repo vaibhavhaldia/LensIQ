@@ -8,17 +8,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lensiq.app.feature.scene.GeminiFramePipeline
 import com.lensiq.app.feature.scene.SceneDescriptionState
 import androidx.compose.material3.Button
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 
 @Composable
 fun GeminiCloudControls(
@@ -44,20 +40,31 @@ fun GeminiCloudControls(
     ) {
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .toggleable(
+                    value = state != SceneDescriptionState.Disabled,
+                    enabled = pipeline != null,
+                    role = Role.Switch,
+                    onValueChange = onEnabledChange
+                )
+                .padding(vertical = 8.dp),
+
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
 
-            Text("Cloud scene analysis")
+            Text(
+                text = "Cloud scene analysis",
+                modifier = Modifier.weight(1f)
+            )
 
             Switch(
                 checked = state != SceneDescriptionState.Disabled,
                 enabled = pipeline != null,
-                onCheckedChange = onEnabledChange,
-                modifier = Modifier.semantics {
-                    contentDescription = "Cloud scene analysis"
-                }
+                onCheckedChange = null
             )
         }
 
