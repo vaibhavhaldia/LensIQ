@@ -19,15 +19,24 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.material3.Button
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lensiq.app.feature.accessibility.OcrReadController
+import com.lensiq.app.feature.accessibility.OcrReadState
 
 @Composable
 internal fun OcrControls(
     pipeline: OcrFramePipeline?,
     lifecycleOwner: LifecycleOwner,
     enabled: Boolean,
+    audioEnabled: Boolean,
+    readController: OcrReadController,
     onEnabledChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+
+    val readState by readController.state
+        .collectAsStateWithLifecycle()
 
     val state by produceState<OcrState>(
         initialValue = OcrState.Disabled,
@@ -91,6 +100,7 @@ internal fun OcrControls(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
 
+        // 1. Text recognition toggle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -102,7 +112,8 @@ internal fun OcrControls(
                     onValueChange = onEnabledChange
                 ),
 
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
 
             Text(
@@ -119,6 +130,7 @@ internal fun OcrControls(
 
         if (enabled) {
 
+            // 2. Display recognized text
             Text(
                 text = when (val current = state) {
 
@@ -135,7 +147,6 @@ internal fun OcrControls(
                         current.message
 
                     is OcrState.Ready -> {
-
                         val frame = current.frame
 
                         "OCR: ${frame.latencyMs} ms | " +
@@ -153,6 +164,56 @@ internal fun OcrControls(
                     .heightIn(max = 120.dp)
                     .verticalScroll(rememberScrollState())
             )
+
+            // 3. Explicit reading request
+            val readyFrame = (state as? OcrState.Ready)?.frame
+
+            Button(
+                enabled = audioEnabled &&
+                        readyFrame?.text?.isNotBlank() == true &&
+                        readState !is OcrReadState.Pending,
+
+                modifier = Modifier.fillMaxWidth(),
+
+                onClick = {
+
+                    if (
+                        lifecycleOwner.lifecycle.currentState
+                            .isAtLeast(Lifecycle.State.RESUMED)
+                    ) {
+                        val latestFrame =
+                            (pipeline?.ocrState?.value
+                                    as? OcrState.Ready)?.frame
+
+                        readController.request(latestFrame)
+                    }
+                }
+            ) {
+                Text("Read text")
+            }
+
+            // 4. Audio requirement
+            if (!audioEnabled) {
+
+                Text(
+                    text = "Enable audio descriptions to read text aloud.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            // 5. Reading request status
+            when (val current = readState) {
+
+                OcrReadState.Idle -> Unit
+
+                is OcrReadState.Pending -> {
+                    Text("Waiting to read text...")
+                }
+
+                is OcrReadState.Message -> {
+                    Text(current.text)
+                }
+            }
         }
     }
 }

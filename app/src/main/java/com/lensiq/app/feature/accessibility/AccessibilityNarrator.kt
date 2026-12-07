@@ -48,8 +48,8 @@ class AccessibilityNarrator(
         val sceneChanged =
             description != null &&
                     (
-                        repeatSceneDescription || description != lastSpokenDescription
-                    )
+                            repeatSceneDescription || description != lastSpokenDescription
+                            )
 
         if (!objectsChanged && !sceneChanged) {
             return false
@@ -89,12 +89,8 @@ class AccessibilityNarrator(
             }
         }.trim()
 
-        if (!tts.setPitch(1.0f)) return false
-        if (!tts.setSpeechRate(0.9f)) return false
-
-        val accepted = tts.speak(
+        val accepted = submitSpeech(
             text = spokenText,
-            replaceCurrent = false,
             geminiContext = geminiContext
         )
 
@@ -107,7 +103,55 @@ class AccessibilityNarrator(
             if (sceneChanged) {
                 lastSpokenDescription = description
             }
+        }
 
+        return accepted
+    }
+
+    fun cooldownElapsed(): Boolean {
+
+        val previous = lastSpokenTime
+            ?: return true
+
+        return SystemClock.elapsedRealtime() -
+                previous >= MIN_SPEECH_INTERVAL_MS
+    }
+
+    fun readText(spokenText: String): Boolean {
+
+        return submitSpeech(
+            text = spokenText
+        )
+    }
+
+    private fun submitSpeech(
+        text: String,
+        geminiContext: GeminiSpeechContext? = null
+    ): Boolean {
+
+        val engineState = tts.state.value
+
+        if (
+            engineState !is TtsState.Ready ||
+            engineState.requiresNetwork != false ||
+            tts.speechState.value.isBusy
+        ) {
+            return false
+        }
+
+        if (!cooldownElapsed()) return false
+
+        if (!tts.setPitch(1.0f)) return false
+
+        if (!tts.setSpeechRate(0.9f)) return false
+
+        val accepted = tts.speak(
+            text = text,
+            replaceCurrent = false,
+            geminiContext = geminiContext
+        )
+
+        if (accepted) {
             lastSpokenTime =
                 SystemClock.elapsedRealtime()
         }

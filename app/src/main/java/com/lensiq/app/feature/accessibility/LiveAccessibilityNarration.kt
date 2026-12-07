@@ -31,10 +31,17 @@ private fun narrationTicks(): Flow<Unit> = flow {
     }
 }
 
+private enum class SpeechOwner {
+    MEDIA_PIPE,
+    GEMINI,
+    OCR
+}
+
 @Composable
 internal fun LiveAccessibilityNarration(
     source: StateFlow<DetectionState>,
     sceneSource: StateFlow<SceneDescriptionState>?,
+    ocrReads: OcrReadController,
     lifecycleOwner: LifecycleOwner,
     enabled: Boolean,
     onStatusChange: (String) -> Unit
@@ -117,6 +124,7 @@ internal fun LiveAccessibilityNarration(
         activeController,
         source,
         sceneSource,
+        ocrReads,
         lifecycleOwner
     ) {
 
@@ -140,23 +148,28 @@ internal fun LiveAccessibilityNarration(
             var lastNarratedSceneMs: Long? = null
             var lastReportedStaleSceneMs: Long? = null
 
-            var localSpeechActive = false
+            var speechOwner: SpeechOwner? = null
 
             val scenes: Flow<SceneDescriptionState> =
                 sceneSource ?: flowOf(
                     SceneDescriptionState.Disabled
                 )
+            val sceneOrReadChanges = combine(
+                scenes,
+                ocrReads.state
+            ) { _, _ ->
+                Unit
+            }
 
             combine(
                 source,
-                scenes,
+                sceneOrReadChanges,
                 tts.state,
                 tts.speechState,
                 narrationTicks()
             ) { _, _, _, _, _ ->
                 Unit
             }.collect {
-
                 val detection = source.value
 
                 // 1. Maintain fresh, stable local detections.
@@ -195,8 +208,22 @@ internal fun LiveAccessibilityNarration(
 
                 // 2. Reconcile playback ownership.
 
+                val pendingRead =
+                    ocrReads.state.value as? OcrReadState.Pending
+
+                if (
+                    pendingRead != null &&
+                    !isFreshOcrSample(pendingRead.sampledAtMs)
+                ) {
+
+                    ocrReads.finish(
+                        request = pendingRead,
+                        message = "Text expired. Tap Read text again."
+                    )
+                }
+
                 if (!tts.speechState.value.isBusy) {
-                    localSpeechActive = false
+                    speechOwner = null
                 }
 
                 // 3. Determine whether Gemini has priority.
@@ -273,8 +300,11 @@ internal fun LiveAccessibilityNarration(
 
                 if (cloudPending || freshScene != null) {
 
-                    if (localSpeechActive && tts.stop()) {
-                        localSpeechActive = false
+                    if (
+                        speechOwner == SpeechOwner.MEDIA_PIPE &&
+                        tts.stop()
+                    ) {
+                        speechOwner = null
                     }
 
                     if (freshScene != null) {
@@ -288,7 +318,6 @@ internal fun LiveAccessibilityNarration(
                         val accepted = narrator.maybeNarrate(
                             sceneDescription =
                                 "Recent scene. ${freshScene.description}",
-
                             detections = null,
                             accessibilityMode = true,
                             repeatSceneDescription = true,
@@ -296,6 +325,9 @@ internal fun LiveAccessibilityNarration(
                         )
 
                         if (accepted) {
+
+                            speechOwner = SpeechOwner.GEMINI
+
                             lastNarratedSceneMs =
                                 freshScene.sampledAtMs
                         }
@@ -304,7 +336,53 @@ internal fun LiveAccessibilityNarration(
                     return@collect
                 }
 
-                // 5. Otherwise, evaluate local narration.
+                // 5. Evaluate explicit OCR reading.
+
+                val readRequest =
+                    ocrReads.state.value as? OcrReadState.Pending
+
+                if (readRequest != null) {
+
+                    if (!narrator.cooldownElapsed()) {
+                        return@collect
+                    }
+
+                    if (speechOwner == SpeechOwner.MEDIA_PIPE) {
+
+                        if (tts.stop()) {
+                            speechOwner = null
+                        }
+                    }
+
+                    if (!isFreshOcrSample(readRequest.sampledAtMs)) {
+
+                        ocrReads.finish(
+                            request = readRequest,
+                            message = "Text expired. Tap Read text again."
+                        )
+
+                        return@collect
+                    }
+
+                    val accepted = narrator.readText(
+                        spokenText = readRequest.spokenText
+                    )
+
+                    if (accepted) {
+
+                        speechOwner = SpeechOwner.OCR
+
+                        ocrReads.finish(
+                            request = readRequest,
+                            message = "Text submitted for reading."
+                        )
+                    }
+
+                    return@collect
+                }
+
+
+                // 6. Otherwise, evaluate local narration.
 
                 val objects = stableObjects
                     ?: return@collect
@@ -316,7 +394,7 @@ internal fun LiveAccessibilityNarration(
                 )
 
                 if (accepted) {
-                    localSpeechActive = true
+                    speechOwner = SpeechOwner.MEDIA_PIPE
                 }
             }
         }

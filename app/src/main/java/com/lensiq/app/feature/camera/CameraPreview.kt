@@ -45,6 +45,9 @@ import com.lensiq.app.feature.ocr.OcrFramePipeline
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.LifecycleEventObserver
 import com.lensiq.app.feature.ocr.OcrControls
+import com.lensiq.app.feature.accessibility.OcrReadController
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 
 @Composable
 fun CameraPreview(modifier: Modifier = Modifier) {
@@ -68,6 +71,10 @@ fun CameraPreview(modifier: Modifier = Modifier) {
         lifecycleOwner
     ) {
         mutableStateOf<OcrFramePipeline?>(null)
+    }
+
+    val ocrReads = remember(ocrPipeline) {
+        OcrReadController()
     }
 
     var ocrEnabled by remember {
@@ -101,8 +108,10 @@ fun CameraPreview(modifier: Modifier = Modifier) {
     LiveAccessibilityNarration(
         source = objectDetector.detectionState,
         sceneSource = geminiPipeline?.sceneState,
+        ocrReads = ocrReads,
         lifecycleOwner = lifecycleOwner,
         enabled = accessibilityMode,
+
         onStatusChange = { status ->
             narrationStatus = status
         }
@@ -241,9 +250,14 @@ fun CameraPreview(modifier: Modifier = Modifier) {
         lifecycleOwner = lifecycleOwner
     ) {
         geminiPipeline?.setCloudEnabled(false)
+
+        ocrReads.clear()
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize()
+    ) {
+        val controlsMaxHeight = maxHeight * 0.45f
 
         AndroidView(
             factory = { ctx ->
@@ -271,6 +285,9 @@ fun CameraPreview(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .heightIn(max = controlsMaxHeight)
+                .background(MaterialTheme.colorScheme.surface)
+                .verticalScroll(rememberScrollState())
                 .padding(12.dp),
 
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -280,9 +297,16 @@ fun CameraPreview(modifier: Modifier = Modifier) {
 
             AccessibilityToggle(
                 isEnabled = accessibilityMode,
+
                 onToggle = { enabled ->
+
                     accessibilityMode = enabled
+
+                    if (!enabled) {
+                        ocrReads.clear()
+                    }
                 },
+
                 modifier = Modifier.fillMaxWidth()
             )
             if (accessibilityMode) {
@@ -307,9 +331,18 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                 pipeline = ocrPipeline,
                 lifecycleOwner = lifecycleOwner,
                 enabled = ocrEnabled,
+                audioEnabled = accessibilityMode,
+                readController = ocrReads,
+
                 onEnabledChange = { enabled ->
+
                     ocrEnabled = enabled
+
+                    if (!enabled) {
+                        ocrReads.clear()
+                    }
                 },
+
                 modifier = Modifier.fillMaxWidth()
             )
 
