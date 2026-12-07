@@ -3,10 +3,12 @@ package com.lensiq.app.feature.scene
 import android.util.Log
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
+import com.lensiq.app.feature.ocr.OcrFramePipeline
 
 class MultiAIFrameAnalyser(
     private val objectDetectorPipeline: ObjectDetectorPipeline,
-    private val geminiFramePipeline: GeminiFramePipeline
+    private val geminiFramePipeline: GeminiFramePipeline,
+    private val ocrPipeline: OcrFramePipeline
 ) : ImageAnalysis.Analyzer {
 
     override fun analyze(image: ImageProxy) {
@@ -29,6 +31,15 @@ class MultiAIFrameAnalyser(
                 Log.e(
                     "LensIQAnalyzer",
                     "Gemini processing failed",
+                    e
+                )
+            }
+            try {
+                ocrPipeline.trySubmit(image)
+            } catch (e: Exception) {
+                Log.e(
+                    "LensIQAnalyser",
+                    "OCR submission failed",
                     e
                 )
             }

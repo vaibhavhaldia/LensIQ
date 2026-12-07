@@ -40,8 +40,11 @@ import androidx.compose.material3.Button
 import com.lensiq.app.feature.accessibility.AccessibilityToggle
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-
 import com.lensiq.app.feature.accessibility.detectionAccessibilityDescription
+import com.lensiq.app.feature.ocr.OcrFramePipeline
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.LifecycleEventObserver
+import com.lensiq.app.feature.ocr.OcrControls
 
 @Composable
 fun CameraPreview(modifier: Modifier = Modifier) {
@@ -58,6 +61,17 @@ fun CameraPreview(modifier: Modifier = Modifier) {
         lifecycleOwner
     ) {
         mutableStateOf<GeminiFramePipeline?>(null)
+    }
+
+    var ocrPipeline by remember(
+        previewView,
+        lifecycleOwner
+    ) {
+        mutableStateOf<OcrFramePipeline?>(null)
+    }
+
+    var ocrEnabled by remember {
+        mutableStateOf(false)
     }
 
     var errorMessage by remember {
@@ -124,16 +138,22 @@ fun CameraPreview(modifier: Modifier = Modifier) {
             val cameraExecutor = Executors.newSingleThreadExecutor()
 
             val gemini = GeminiFramePipeline(parentScope = this)
+            var sessionOcr: OcrFramePipeline? = null
+
             try {
                 cameraExecutor.execute {
                     objectDetector.initialize(context.applicationContext)
                 }
 
+                val ocr = OcrFramePipeline()
+                sessionOcr = ocr
+
                 imageAnalysis.setAnalyzer(
                     cameraExecutor,
                     MultiAIFrameAnalyser(
                         objectDetector,
-                        gemini
+                        gemini,
+                        ocr
                     )
                 )
 
@@ -149,6 +169,8 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                     useCaseGroup
                 )
                 geminiPipeline = gemini
+                ocrPipeline = ocr
+
                 awaitCancellation()
 
             } finally {
@@ -160,8 +182,12 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                 try {
                     imageAnalysis.clearAnalyzer()
                     cameraProvider.unbind(preview, imageAnalysis)
+                    sessionOcr?.close()
 
                 } finally {
+                    if (ocrPipeline === sessionOcr) {
+                        ocrPipeline = null
+                    }
                     cameraExecutor.execute {
                         objectDetector.close()
                     }
@@ -174,6 +200,40 @@ fun CameraPreview(modifier: Modifier = Modifier) {
         } catch (e: Exception) {
             Log.e("LensIQCamera", "Camera initialization failed", e)
             errorMessage = "Unable to start camera"
+        }
+    }
+    DisposableEffect(
+        ocrPipeline,
+        lifecycleOwner,
+        ocrEnabled
+    ) {
+
+        val pipeline = ocrPipeline
+        val lifecycle = lifecycleOwner.lifecycle
+
+        fun updateOcrAvailability() {
+
+            val isForeground = lifecycle.currentState
+                .isAtLeast(Lifecycle.State.RESUMED)
+
+            pipeline?.setEnabled(
+                ocrEnabled && isForeground
+            )
+        }
+
+        val observer = LifecycleEventObserver { _, _ ->
+            updateOcrAvailability()
+        }
+
+        lifecycle.addObserver(observer)
+
+        updateOcrAvailability()
+
+        onDispose {
+
+            lifecycle.removeObserver(observer)
+
+            pipeline?.setEnabled(false)
         }
     }
     LifecycleEventEffect(
@@ -242,6 +302,16 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                         .padding(12.dp)
                 )
             }
+
+            OcrControls(
+                pipeline = ocrPipeline,
+                lifecycleOwner = lifecycleOwner,
+                enabled = ocrEnabled,
+                onEnabledChange = { enabled ->
+                    ocrEnabled = enabled
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
 
             GeminiCloudControls(
                 pipeline = geminiPipeline,
