@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import com.lensiq.app.feature.accessibility.TtsTestScreen
 import com.lensiq.app.feature.camera.CameraScreen
 import com.lensiq.app.ui.theme.LensIQTheme
+import com.lensiq.app.feature.ocr.OcrTestScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -18,20 +19,21 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             LensIQTheme {
-                Scaffold(
-                    modifier = Modifier.fillMaxSize()
-                ) { innerPadding ->
-
-                    CameraScreen(
-                        modifier = Modifier.padding(innerPadding)
-                    )
 //                Scaffold(
 //                    modifier = Modifier.fillMaxSize()
 //                ) { innerPadding ->
-//                    //GeminiTestScreen(
+//
+//                    CameraScreen(
+//                        modifier = Modifier.padding(innerPadding)
+//                    )
+                Scaffold(
+                    modifier = Modifier.fillMaxSize()
+                ) { innerPadding ->
+                    //GeminiTestScreen(
 //                    TtsTestScreen(
-//                    modifier = Modifier.padding(innerPadding)
-//                )
+                    OcrTestScreen(
+                    modifier = Modifier.padding(innerPadding)
+                )
                 }
             }
         }

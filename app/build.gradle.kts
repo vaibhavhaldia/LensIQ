@@ -56,6 +56,7 @@ dependencies {
     implementation(libs.mediapipe.tasks.vision)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.ai)
+    implementation(libs.mlkit.text.recognition)
     debugImplementation(libs.firebase.appcheck.debug)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
