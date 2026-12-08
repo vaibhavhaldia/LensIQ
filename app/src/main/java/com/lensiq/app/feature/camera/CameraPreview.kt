@@ -48,9 +48,17 @@ import com.lensiq.app.feature.ocr.OcrControls
 import com.lensiq.app.feature.accessibility.OcrReadController
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraState
+import androidx.lifecycle.asFlow
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
 
 @Composable
-fun CameraPreview(modifier: Modifier = Modifier) {
+fun CameraPreview(
+    modifier: Modifier = Modifier,
+    onSpatialHandoff: (Boolean) -> Unit
+) {
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -58,6 +66,21 @@ fun CameraPreview(modifier: Modifier = Modifier) {
     var previewView by remember {
         mutableStateOf<PreviewView?>(null)
     }
+
+    val spatialRequest = remember(
+        previewView,
+        lifecycleOwner
+    ) {
+        CompletableDeferred<Unit>()
+    }
+
+    var switchingMode by remember {
+        mutableStateOf(false)
+    }
+
+    val reportHandoff by rememberUpdatedState(
+        onSpatialHandoff
+    )
 
     var geminiPipeline by remember(
         previewView,
@@ -149,6 +172,8 @@ fun CameraPreview(modifier: Modifier = Modifier) {
             val gemini = GeminiFramePipeline(parentScope = this)
             var sessionOcr: OcrFramePipeline? = null
 
+            var boundCamera: Camera? = null
+
             try {
                 cameraExecutor.execute {
                     objectDetector.initialize(context.applicationContext)
@@ -172,7 +197,7 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                     .addUseCase(imageAnalysis)
                     .build()
 
-                cameraProvider.bindToLifecycle(
+                boundCamera = cameraProvider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
                     useCaseGroup
@@ -180,35 +205,95 @@ fun CameraPreview(modifier: Modifier = Modifier) {
                 geminiPipeline = gemini
                 ocrPipeline = ocr
 
-                awaitCancellation()
+                spatialRequest.await()
 
             } finally {
-                gemini.close()
 
-                if (geminiPipeline === gemini) {
-                    geminiPipeline = null
-                }
                 try {
-                    imageAnalysis.clearAnalyzer()
-                    cameraProvider.unbind(preview, imageAnalysis)
-                    sessionOcr?.close()
+                    gemini.close()
 
                 } finally {
-                    if (ocrPipeline === sessionOcr) {
-                        ocrPipeline = null
+
+                    if (geminiPipeline === gemini) {
+                        geminiPipeline = null
                     }
-                    cameraExecutor.execute {
-                        objectDetector.close()
+
+                    try {
+                        sessionOcr?.close()
+
+                    } finally {
+
+                        if (ocrPipeline === sessionOcr) {
+                            ocrPipeline = null
+                        }
+
+                        try {
+                            imageAnalysis.clearAnalyzer()
+
+                        } finally {
+
+                            try {
+                                cameraProvider.unbind(
+                                    preview,
+                                    imageAnalysis
+                                )
+
+                            } finally {
+
+                                try {
+                                    cameraExecutor.execute {
+                                        objectDetector.close()
+                                    }
+                                } finally {
+                                    cameraExecutor.shutdown()
+                                }
+
+                            }
+                        }
                     }
-                    cameraExecutor.shutdown()
+                    val camera = checkNotNull(boundCamera)
+
+                    val released = withTimeoutOrNull(5_000L) {
+
+                        camera.cameraInfo.cameraState
+                            .asFlow()
+                            .first {
+                                it.type == CameraState.Type.CLOSED
+                            }
+
+                        true
+
+                    } ?: false
+
+                    Log.i(
+                        "LensIQCameraMode",
+                        "CameraX released=$released"
+                    )
+
+                    val foreground = lifecycleOwner.lifecycle
+                        .currentState
+                        .isAtLeast(Lifecycle.State.RESUMED)
+
+                    reportHandoff(released && foreground)
                 }
             }
 
         } catch (e: CancellationException) {
             throw e
+
         } catch (e: Exception) {
-            Log.e("LensIQCamera", "Camera initialization failed", e)
-            errorMessage = "Unable to start camera"
+
+            Log.e(
+                "LensIQCamera",
+                "Camera session failed",
+                e
+            )
+
+            if (switchingMode) {
+                reportHandoff(false)
+            } else {
+                errorMessage = "Unable to start camera"
+            }
         }
     }
     DisposableEffect(
@@ -294,6 +379,34 @@ fun CameraPreview(modifier: Modifier = Modifier) {
 
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (switchingMode) {
+                Text("Switching camera mode...")
+                return@Column
+            }
+
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+
+                enabled = geminiPipeline != null &&
+                        ocrPipeline != null,
+
+                onClick = {
+
+                    switchingMode = true
+
+                    accessibilityMode = false
+                    ocrEnabled = false
+
+                    ocrReads.clear()
+
+                    geminiPipeline?.setCloudEnabled(false)
+                    ocrPipeline?.setEnabled(false)
+
+                    spatialRequest.complete(Unit)
+                }
+            ) {
+                Text("Open spatial mode")
+            }
 
             AccessibilityToggle(
                 isEnabled = accessibilityMode,

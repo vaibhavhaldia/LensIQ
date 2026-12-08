@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.ui.Modifier
 import com.lensiq.app.feature.accessibility.TtsTestScreen
+import com.lensiq.app.feature.camera.CameraModeHost
 import com.lensiq.app.feature.camera.CameraScreen
 import com.lensiq.app.ui.theme.LensIQTheme
 import com.lensiq.app.feature.ocr.OcrTestScreen
+import com.lensiq.app.feature.spatial.ArCoreCapabilityScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -23,7 +25,8 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize()
                 ) { innerPadding ->
 
-                    CameraScreen(
+//                    CameraScreen(
+                    CameraModeHost(
                         modifier = Modifier.padding(innerPadding)
                     )
 //                Scaffold(
@@ -31,9 +34,13 @@ class MainActivity : ComponentActivity() {
 //                ) { innerPadding ->
 //                    //GeminiTestScreen(
 //                    //TtsTestScreen(
-//                    OcrTestScreen(
-//                    modifier = Modifier.padding(innerPadding)
-//                )
+////                    OcrTestScreen(
+////                    modifier = Modifier.padding(innerPadding)
+////                )
+//                    ArCoreCapabilityScreen(
+//                        activity = this@MainActivity,
+//                        modifier = Modifier.padding(innerPadding)
+//                    )
                 }
             }
         }

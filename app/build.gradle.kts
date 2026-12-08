@@ -57,6 +57,8 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.ai)
     implementation(libs.mlkit.text.recognition)
+    implementation(libs.arcore)
+    implementation(project(":spatial"))
     debugImplementation(libs.firebase.appcheck.debug)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

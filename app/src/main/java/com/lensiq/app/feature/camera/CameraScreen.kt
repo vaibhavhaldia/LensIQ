@@ -43,8 +43,8 @@ fun CameraScreen(modifier: Modifier = Modifier) {
     }
 
     if (hasPermission) {
-        CameraPreview(
-            modifier = modifier.fillMaxSize()
+        CameraModeHost(
+            modifier = Modifier.fillMaxSize()
         )
         return
     }

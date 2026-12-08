@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "LensIQ"
 include(":app")
+include(":spatial")
