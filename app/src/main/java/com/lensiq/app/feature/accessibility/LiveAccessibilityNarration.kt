@@ -59,12 +59,20 @@ internal fun LiveAccessibilityNarration(
     var controller by remember(
         context,
         lifecycleOwner,
-        source
+        source,
+        sceneSource,
+        ocrReads
     ) {
         mutableStateOf<TtsController?>(null)
     }
 
-    DisposableEffect(context, lifecycleOwner, source) {
+    DisposableEffect(
+        context,
+        lifecycleOwner,
+        source,
+        sceneSource,
+        ocrReads
+    ) {
 
         val instance = TtsController(context)
 
@@ -343,17 +351,41 @@ internal fun LiveAccessibilityNarration(
 
                 if (readRequest != null) {
 
-                    if (!narrator.cooldownElapsed()) {
+                    // Verify engine eligibility before interrupting speech.
+                    val engine = tts.state.value as? TtsState.Ready
+                        ?: return@collect
+
+                    if (engine.requiresNetwork != false) {
                         return@collect
                     }
 
+                    // Reject expired observations.
+                    if (!isFreshOcrSample(readRequest.sampledAtMs)) {
+
+                        ocrReads.finish(
+                            request = readRequest,
+                            message = "Text expired. Tap Read text again."
+                        )
+
+                        return@collect
+                    }
+
+                    // Explicit OCR may interrupt automatic local narration.
                     if (speechOwner == SpeechOwner.MEDIA_PIPE) {
 
                         if (tts.stop()) {
                             speechOwner = null
+                        } else {
+                            return@collect
                         }
                     }
 
+                    // Never interrupt Gemini or another active OCR reading.
+                    if (tts.speechState.value.isBusy) {
+                        return@collect
+                    }
+
+                    // Revalidate immediately before speech admission.
                     if (!isFreshOcrSample(readRequest.sampledAtMs)) {
 
                         ocrReads.finish(

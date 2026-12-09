@@ -38,7 +38,7 @@ class ObjectDetectorPipeline {
 
     private val metrics = PipelineMetrics()
 
-    val _detectionState =
+    private val _detectionState =
         MutableStateFlow<DetectionState>(
             DetectionState.Waiting
         )
@@ -88,8 +88,15 @@ class ObjectDetectorPipeline {
 
     private var lastSubmissionMs: Long? = null
 
+    private val pipelineId =
+        System.identityHashCode(this)
+
 
     fun initialize(context: Context) {
+        Log.i(
+            "LensIQDetectorLifecycle",
+            "INIT_START id=$pipelineId"
+        )
 
         if (detector != null) return
 
@@ -97,7 +104,9 @@ class ObjectDetectorPipeline {
             val startTime = SystemClock.elapsedRealtime()
 
             val baseOptions = BaseOptions.builder()
-                .setModelAssetPath("efficientdet_lite0_int8.tflite")
+                .setModelAssetBuffer(
+                    ObjectDetectionModel.getBuffer(context)
+                )
                 .setDelegate(Delegate.CPU)
                 .build()
 
@@ -173,6 +182,11 @@ class ObjectDetectorPipeline {
             detector = ObjectDetector.createFromOptions(
                 context,
                 options
+            )
+
+            Log.i(
+                "LensIQDetectorLifecycle",
+                "INIT_COMPLETE id=$pipelineId"
             )
 
             val elapsed = SystemClock.elapsedRealtime() - startTime
@@ -257,6 +271,13 @@ class ObjectDetectorPipeline {
 
     fun close() {
 
+        val startedAt = SystemClock.elapsedRealtime()
+
+        Log.i(
+            "LensIQDetectorLifecycle",
+            "CLOSE_START id=$pipelineId"
+        )
+
         _detectionState.value = DetectionState.Closed
 
         val activeDetector = detector
@@ -264,12 +285,23 @@ class ObjectDetectorPipeline {
         detector = null
         lastSubmissionMs = null
 
-        activeDetector?.close()
+        try {
 
-        synchronized(transformLock) {
-            pendingTransforms.clear()
+            activeDetector?.close()
+
+            Log.i(
+                "LensIQDetectorLifecycle",
+                "CLOSE_COMPLETE id=$pipelineId, " +
+                        "durationMs=${
+                            SystemClock.elapsedRealtime() - startedAt
+                        }"
+            )
+
+        } finally {
+
+            synchronized(transformLock) {
+                pendingTransforms.clear()
+            }
         }
-
-        Log.d("LensIQObject", "ObjectDetector closed")
     }
 }

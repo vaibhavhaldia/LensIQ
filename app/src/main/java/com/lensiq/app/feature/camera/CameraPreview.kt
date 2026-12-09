@@ -53,6 +53,17 @@ import androidx.camera.core.CameraState
 import androidx.lifecycle.asFlow
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+
+private val cameraSessionMutex = Mutex()
+
+private var cameraCleanupUncertain = false
 
 @Composable
 fun CameraPreview(
@@ -143,6 +154,17 @@ fun CameraPreview(
     LaunchedEffect(previewView, lifecycleOwner) {
 
         val view = previewView ?: return@LaunchedEffect
+
+        cameraSessionMutex.withLock {
+
+            if (cameraCleanupUncertain) {
+                errorMessage =
+                    "Previous camera cleanup failed. Restart LensIQ."
+
+                return@withLock
+            }
+
+            var detectorCleanupFailed = false
 
         try {
             val cameraProvider = ProcessCameraProvider.awaitInstance(context)
@@ -241,11 +263,54 @@ fun CameraPreview(
                             } finally {
 
                                 try {
-                                    cameraExecutor.execute {
-                                        objectDetector.close()
+
+                                    val closeTask = try {
+
+                                        cameraExecutor.submit {
+                                            objectDetector.close()
+                                        }
+
+                                    } finally {
+
+                                        cameraExecutor.shutdown()
                                     }
-                                } finally {
-                                    cameraExecutor.shutdown()
+
+                                    withContext(NonCancellable) {
+
+                                        withContext(Dispatchers.IO) {
+
+                                            closeTask.get(10, TimeUnit.SECONDS)
+
+                                            check(
+                                                cameraExecutor.awaitTermination(
+                                                    5,
+                                                    TimeUnit.SECONDS
+                                                )
+                                            ) {
+                                                "Camera executor did not terminate"
+                                            }
+                                        }
+
+                                        Log.i(
+                                            "LensIQCameraMode",
+                                            "Detector cleanup and executor termination complete"
+                                        )
+                                    }
+
+                                } catch (e: CancellationException) {
+                                    throw e
+
+                                } catch (e: Exception) {
+
+                                    detectorCleanupFailed = true
+
+                                    Log.e(
+                                        "LensIQCameraMode",
+                                        "Detector cleanup failed",
+                                        e
+                                    )
+
+                                    throw e
                                 }
 
                             }
@@ -279,6 +344,7 @@ fun CameraPreview(
             }
 
         } catch (e: CancellationException) {
+
             throw e
 
         } catch (e: Exception) {
@@ -289,13 +355,27 @@ fun CameraPreview(
                 e
             )
 
-            if (switchingMode) {
-                reportHandoff(false)
-            } else {
-                errorMessage = "Unable to start camera"
+            when {
+
+                detectorCleanupFailed -> {
+                    switchingMode = true
+//                    detectorCleanupFailed = true
+//                    cameraCleanupUncertain = true
+                    errorMessage =
+                        "Camera cleanup failed. Restart LensIQ."
+                }
+
+                switchingMode -> {
+                    reportHandoff(false)
+                }
+
+                else -> {
+                    errorMessage = "Unable to start camera"
+                }
             }
         }
     }
+}
     DisposableEffect(
         ocrPipeline,
         lifecycleOwner,

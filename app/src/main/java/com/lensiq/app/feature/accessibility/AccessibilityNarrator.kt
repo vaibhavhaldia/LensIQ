@@ -120,13 +120,15 @@ class AccessibilityNarrator(
     fun readText(spokenText: String): Boolean {
 
         return submitSpeech(
-            text = spokenText
+            text = spokenText,
+            enforceCooldown = false
         )
     }
 
     private fun submitSpeech(
         text: String,
-        geminiContext: GeminiSpeechContext? = null
+        geminiContext: GeminiSpeechContext? = null,
+        enforceCooldown: Boolean = true
     ): Boolean {
 
         val engineState = tts.state.value
@@ -139,7 +141,9 @@ class AccessibilityNarrator(
             return false
         }
 
-        if (!cooldownElapsed()) return false
+        if (enforceCooldown && !cooldownElapsed()) {
+            return false
+        }
 
         if (!tts.setPitch(1.0f)) return false
 
