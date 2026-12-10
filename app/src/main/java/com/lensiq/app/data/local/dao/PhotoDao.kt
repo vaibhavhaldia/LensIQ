@@ -1,0 +1,65 @@
+package com.lensiq.app.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import com.lensiq.app.data.local.entity.ImmediateTaggingStatus
+import com.lensiq.app.data.local.entity.PhotoEntity
+import com.lensiq.app.data.local.entity.PhotoTagEntity
+import com.lensiq.app.data.local.entity.TagSource
+import com.lensiq.app.data.local.model.PhotoWithTags
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface PhotoDao {
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPhoto(photo: PhotoEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertTags(tags: List<PhotoTagEntity>)
+
+    @Query("SELECT * FROM photos WHERE id = :photoId")
+    suspend fun getPhoto(photoId: String): PhotoEntity?
+
+    @Transaction
+    @Query("SELECT * FROM photos WHERE id = :photoId")
+    suspend fun getPhotoWithTags(
+        photoId: String
+    ): PhotoWithTags?
+
+    @Transaction
+    @Query("""
+        SELECT * FROM photos
+        ORDER BY capturedAtEpochMs DESC, id DESC
+    """)
+    fun observePhotos(): Flow<List<PhotoWithTags>>
+
+    @Query("""
+        DELETE FROM photo_tags
+        WHERE photoId = :photoId
+        AND source = :source
+    """)
+    suspend fun deleteTags(
+        photoId: String,
+        source: TagSource
+    )
+
+    @Query("""
+        UPDATE photos
+        SET immediateTaggingStatus = :status
+        WHERE id = :photoId
+    """)
+    suspend fun updateImmediateStatus(
+        photoId: String,
+        status: ImmediateTaggingStatus
+    ): Int
+
+    @Query("""
+        DELETE FROM photos
+        WHERE id = :photoId
+    """)
+    suspend fun deletePhoto(photoId: String): Int
+}
