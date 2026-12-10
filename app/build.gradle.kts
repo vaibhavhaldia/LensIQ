@@ -59,6 +59,8 @@ dependencies {
     implementation(libs.mlkit.text.recognition)
     implementation(libs.arcore)
     implementation(project(":spatial"))
+    implementation(libs.mlkit.image.labeling)
+    implementation(libs.androidx.exifinterface)
     debugImplementation(libs.firebase.appcheck.debug)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

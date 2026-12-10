@@ -15,12 +15,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.awaitCancellation
 import androidx.camera.core.ImageAnalysis
 import java.util.concurrent.Executors
 import com.lensiq.app.feature.scene.MultiAIFrameAnalyser
 import com.lensiq.app.feature.scene.ObjectDetectorPipeline
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lensiq.app.feature.scene.DetectionState
 import androidx.compose.foundation.background
 import androidx.compose.material3.MaterialTheme
@@ -59,11 +57,26 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import android.os.SystemClock
+import android.view.Surface
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.lensiq.app.feature.photo.PhotoStorage
+import kotlinx.coroutines.asExecutor
 
 
 private val cameraSessionMutex = Mutex()
 
 private var cameraCleanupUncertain = false
+
+private data class CaptureSession(
+    val imageCapture: ImageCapture,
+    val storage: PhotoStorage
+)
 
 @Composable
 fun CameraPreview(
@@ -78,6 +91,27 @@ fun CameraPreview(
         mutableStateOf<PreviewView?>(null)
     }
 
+    var captureSession by remember(
+        previewView,
+        lifecycleOwner
+    ) {
+        mutableStateOf<CaptureSession?>(null)
+    }
+
+    var captureInProgress by remember(
+        previewView,
+        lifecycleOwner
+    ) {
+        mutableStateOf(false)
+    }
+
+    var captureStatus by remember(
+        previewView,
+        lifecycleOwner
+    ) {
+        mutableStateOf("Photo capture not ready")
+    }
+
     val spatialRequest = remember(
         previewView,
         lifecycleOwner
@@ -88,6 +122,8 @@ fun CameraPreview(
     var switchingMode by remember {
         mutableStateOf(false)
     }
+
+
 
     val reportHandoff by rememberUpdatedState(
         onSpatialHandoff
@@ -179,6 +215,19 @@ fun CameraPreview(
                 )
                 .build()
 
+            val imageCapture = ImageCapture.Builder()
+                .setCaptureMode(
+                    ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+                )
+                .setTargetRotation(
+                    view.display?.rotation ?: Surface.ROTATION_0
+                )
+                .build()
+
+            val photoStorage = withContext(Dispatchers.IO) {
+                PhotoStorage(context.applicationContext)
+            }
+
             val viewPort = withTimeoutOrNull(5_000L) {
                 var current = view.viewPort
 
@@ -217,6 +266,7 @@ fun CameraPreview(
                     .setViewPort(viewPort)
                     .addUseCase(preview)
                     .addUseCase(imageAnalysis)
+                    .addUseCase(imageCapture)
                     .build()
 
                 boundCamera = cameraProvider.bindToLifecycle(
@@ -226,6 +276,13 @@ fun CameraPreview(
                 )
                 geminiPipeline = gemini
                 ocrPipeline = ocr
+
+                captureSession = CaptureSession(
+                    imageCapture = imageCapture,
+                    storage = photoStorage
+                )
+
+                captureStatus = "Ready to capture"
 
                 spatialRequest.await()
 
@@ -257,7 +314,8 @@ fun CameraPreview(
                             try {
                                 cameraProvider.unbind(
                                     preview,
-                                    imageAnalysis
+                                    imageAnalysis,
+                                    imageCapture
                                 )
 
                             } finally {
@@ -467,8 +525,166 @@ fun CameraPreview(
             Button(
                 modifier = Modifier.fillMaxWidth(),
 
+                enabled = captureSession != null &&
+                        !captureInProgress &&
+                        !switchingMode,
+                onClick = {
+
+                    val session = captureSession ?: return@Button
+
+                    if (captureInProgress || switchingMode) {
+                        return@Button
+                    }
+
+                    if (!lifecycleOwner.lifecycle.currentState
+                            .isAtLeast(Lifecycle.State.RESUMED)
+                    ) {
+                        return@Button
+                    }
+
+                    captureInProgress = true
+                    captureStatus = "Capturing photo..."
+
+                    val photo = session.storage.createPhoto()
+                    val pending = session.storage.pendingFile(photo)
+
+                    val mainExecutor =
+                        ContextCompat.getMainExecutor(context)
+
+                    val ioExecutor = Dispatchers.IO.asExecutor()
+
+                    val startedAt = SystemClock.elapsedRealtime()
+
+                    fun finishCapture(message: String) {
+                        mainExecutor.execute {
+                            if (captureSession === session) {
+                                captureInProgress = false
+                                captureStatus = message
+                            }
+                        }
+                    }
+
+                    fun discardPending() {
+                        runCatching {
+                            session.storage.discardPending(photo)
+                        }.onSuccess { deleted ->
+                            if (!deleted) {
+                                Log.w("LensIQCapture", "Pending cleanup failed")
+                            }
+                        }.onFailure {
+                            Log.w("LensIQCapture", "Pending cleanup failed", it)
+                        }
+                    }
+
+                    try {
+                        session.imageCapture.targetRotation =
+                            previewView?.display?.rotation
+                                ?: Surface.ROTATION_0
+
+                        val options = ImageCapture.OutputFileOptions
+                            .Builder(pending)
+                            .build()
+
+                        session.imageCapture.takePicture(
+                            options,
+                            ioExecutor,
+
+                            object : ImageCapture.OnImageSavedCallback {
+
+                                override fun onImageSaved(
+                                    outputFileResults:
+                                    ImageCapture.OutputFileResults
+                                ) {
+                                    val savedAt =
+                                        SystemClock.elapsedRealtime()
+
+                                    try {
+                                        val file = session.storage.publish(photo)
+
+                                        val publishedAt =
+                                            SystemClock.elapsedRealtime()
+
+                                        Log.i(
+                                            "LensIQCapture",
+                                            "SUCCESS id=${photo.id}, " +
+                                                    "captureMs=${savedAt - startedAt}, " +
+                                                    "publishMs=${publishedAt - savedAt}, " +
+                                                    "totalMs=${publishedAt - startedAt}, " +
+                                                    "bytes=${file.length()}"
+                                        )
+
+                                        finishCapture("Photo saved")
+
+                                    } catch (e: Exception) {
+                                        discardPending()
+
+                                        Log.e(
+                                            "LensIQCapture",
+                                            "Photo publication failed",
+                                            e
+                                        )
+
+                                        finishCapture("Unable to save photo")
+                                    }
+                                }
+
+                                override fun onError(
+                                    exception: ImageCaptureException
+                                ) {
+                                    discardPending()
+
+                                    Log.e(
+                                        "LensIQCapture",
+                                        "Capture failed",
+                                        exception
+                                    )
+
+                                    finishCapture("Photo capture failed")
+                                }
+                            }
+                        )
+
+                    } catch (e: Exception) {
+
+                        ioExecutor.execute {
+                            discardPending()
+                        }
+
+                        Log.e("LensIQCapture", "Submission failed", e)
+
+                        finishCapture("Photo capture failed")
+                    }
+                }
+            ) {
+                Text(
+                    if (captureInProgress) {
+                        "Capturing..."
+                    } else {
+                        Text(
+                            text = """
+                                Session ready: ${captureSession != null}
+                                Capture in progress: $captureInProgress
+                                Switching mode: $switchingMode
+                           """.trimIndent()
+                        )
+                        "Take photo"
+                    }
+                )
+            }
+
+            Text(
+                text = captureStatus,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                }
+            )
+
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+
                 enabled = geminiPipeline != null &&
-                        ocrPipeline != null,
+                        ocrPipeline != null && !captureInProgress,
 
                 onClick = {
 
@@ -476,6 +692,10 @@ fun CameraPreview(
 
                     accessibilityMode = false
                     ocrEnabled = false
+
+                    if (captureInProgress) {
+                        return@Button
+                    }
 
                     ocrReads.clear()
 

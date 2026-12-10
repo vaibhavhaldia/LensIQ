@@ -16,6 +16,8 @@ mlkitTextRecognition = "16.0.1"
 arcore = "1.57.0"
 appcompat = "1.6.1"
 material = "1.10.0"
+mlkitImageLabeling = "17.0.9"
+exifInterface = "1.4.2"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -44,6 +46,8 @@ mlkit-text-recognition = { module = "com.google.mlkit:text-recognition", version
 arcore = { module = "com.google.ar:core", version.ref = "arcore" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
+mlkit-image-labeling = { module = "com.google.mlkit:image-labeling", version.ref = "mlkitImageLabeling" }
+androidx-exifinterface = { module = "androidx.exifinterface:exifinterface", version.ref = "exifInterface" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
