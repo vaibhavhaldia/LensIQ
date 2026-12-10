@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.lensiq.app.feature.photo.PhotoStorage
 import kotlinx.coroutines.asExecutor
+import com.lensiq.app.feature.tagging.PhotoTaggingPipeline
 
 
 private val cameraSessionMutex = Mutex()
@@ -75,7 +76,8 @@ private var cameraCleanupUncertain = false
 
 private data class CaptureSession(
     val imageCapture: ImageCapture,
-    val storage: PhotoStorage
+    val storage: PhotoStorage,
+    val taggingPipeline: PhotoTaggingPipeline
 )
 
 @Composable
@@ -228,6 +230,28 @@ fun CameraPreview(
                 PhotoStorage(context.applicationContext)
             }
 
+            val taggingPipeline = withContext(Dispatchers.IO) {
+                PhotoTaggingPipeline.getInstance(
+                    context.applicationContext
+                )
+            }
+
+            try {
+                taggingPipeline.prepare()
+
+            } catch (e: CancellationException) {
+
+                throw e
+
+            } catch (e: Exception) {
+
+                Log.e(
+                    "LensIQAutoTagging",
+                    "Initial photo recovery failed",
+                    e
+                )
+            }
+
             val viewPort = withTimeoutOrNull(5_000L) {
                 var current = view.viewPort
 
@@ -279,7 +303,8 @@ fun CameraPreview(
 
                 captureSession = CaptureSession(
                     imageCapture = imageCapture,
-                    storage = photoStorage
+                    storage = photoStorage,
+                    taggingPipeline = taggingPipeline
                 )
 
                 captureStatus = "Ready to capture"
@@ -613,7 +638,21 @@ fun CameraPreview(
                                                     "bytes=${file.length()}"
                                         )
 
-                                        finishCapture("Photo saved")
+                                        session.taggingPipeline.onPhotoPublished(
+                                            photo = photo,
+                                            shutterElapsedMs = startedAt,
+
+                                            onRegistered = { registered ->
+
+                                                finishCapture(
+                                                    if (registered) {
+                                                        "Photo saved"
+                                                    } else {
+                                                        "Photo saved; indexing failed"
+                                                    }
+                                                )
+                                            }
+                                        )
 
                                     } catch (e: Exception) {
                                         discardPending()

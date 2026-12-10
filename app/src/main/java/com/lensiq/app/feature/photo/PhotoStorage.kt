@@ -67,4 +67,39 @@ class PhotoStorage(context: Context) {
 
         return !pending.exists() || pending.delete()
     }
+
+    fun listPublishedPhotos(): List<CapturedPhoto> {
+
+        val files = directory.listFiles()
+            ?: throw IOException(
+                "Unable to list photo directory"
+            )
+
+        return files.mapNotNull { file ->
+
+            val name = file.name
+
+            if (!file.isFile ||
+                file.length() == 0L ||
+                !name.startsWith("lensiq-") ||
+                !name.endsWith(".jpg") ||
+                name.endsWith(".pending.jpg")
+            ) {
+                return@mapNotNull null
+            }
+
+            val id = name
+                .removePrefix("lensiq-")
+                .removeSuffix(".jpg")
+
+            try {
+                CapturedPhoto(
+                    id = id,
+                    capturedAtEpochMs = file.lastModified()
+                )
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+    }
 }

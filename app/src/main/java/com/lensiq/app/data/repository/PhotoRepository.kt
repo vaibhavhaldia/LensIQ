@@ -100,4 +100,26 @@ class PhotoRepository(
             }
         }
     }
+
+    suspend fun nextPendingPhoto(): CapturedPhoto? {
+
+        return dao.nextPendingPhoto()?.let { entity ->
+
+            CapturedPhoto(
+                id = entity.id,
+                capturedAtEpochMs = entity.capturedAtEpochMs
+            )
+        }
+    }
+
+    suspend fun recoverPublishedPhotos() {
+
+        val photos = withContext(Dispatchers.IO) {
+            storage.listPublishedPhotos()
+        }
+
+        for (photo in photos) {
+            registerPublishedPhoto(photo)
+        }
+    }
 }

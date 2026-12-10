@@ -62,4 +62,12 @@ interface PhotoDao {
         WHERE id = :photoId
     """)
     suspend fun deletePhoto(photoId: String): Int
+
+    @Query("""
+    SELECT * FROM photos
+    WHERE immediateTaggingStatus = 'PENDING'
+    ORDER BY capturedAtEpochMs ASC, id ASC
+    LIMIT 1
+""")
+    suspend fun nextPendingPhoto(): PhotoEntity?
 }
