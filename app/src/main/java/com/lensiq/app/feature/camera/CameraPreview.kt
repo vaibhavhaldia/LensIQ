@@ -68,6 +68,7 @@ import androidx.compose.ui.semantics.semantics
 import com.lensiq.app.feature.photo.PhotoStorage
 import kotlinx.coroutines.asExecutor
 import com.lensiq.app.feature.tagging.PhotoTaggingPipeline
+import com.lensiq.app.feature.tagging.deep.DebugDeepTaggingButton
 
 
 private val cameraSessionMutex = Mutex()
@@ -710,6 +711,10 @@ fun CameraPreview(
                     }
                 )
             }
+
+            DebugDeepTaggingButton(
+                modifier = Modifier.fillMaxWidth()
+            )
 
             Text(
                 text = captureStatus,

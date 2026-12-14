@@ -12,6 +12,10 @@ import com.lensiq.app.feature.tagging.PhotoTag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import com.lensiq.app.data.local.entity.DeepTaggingStatus
+import com.lensiq.app.data.local.entity.PhotoDeepMetadataEntity
+import com.lensiq.app.feature.tagging.deep.DeepPhotoTags
+import org.json.JSONArray
 
 class PhotoRepository(
     private val database: LensIQDatabase,
@@ -120,6 +124,108 @@ class PhotoRepository(
 
         for (photo in photos) {
             registerPublishedPhoto(photo)
+        }
+    }
+
+    suspend fun beginDeepTagging(
+        photoId: String,
+        modelName: String
+    ): Boolean = database.withTransaction {
+
+        checkNotNull(dao.getPhoto(photoId)) {
+            "Photo is not registered"
+        }
+
+        val existing = dao.getDeepMetadata(photoId)
+
+        if (existing?.status == DeepTaggingStatus.COMPLETED) {
+            return@withTransaction false
+        }
+
+        dao.upsertDeepMetadata(
+            PhotoDeepMetadataEntity(
+                photoId = photoId,
+                status = DeepTaggingStatus.PENDING,
+                modelName = modelName
+            )
+        )
+
+        true
+    }
+
+    suspend fun saveDeepTags(
+        photoId: String,
+        modelName: String,
+        tags: DeepPhotoTags
+    ) {
+
+        val searchableTags = tags.searchableLabels().map {
+
+            PhotoTagEntity(
+                photoId = photoId,
+                label = it,
+                source = TagSource.GEMINI,
+                confidence = null
+            )
+        }
+
+        val metadata = PhotoDeepMetadataEntity(
+            photoId = photoId,
+            status = DeepTaggingStatus.COMPLETED,
+            modelName = modelName,
+            scene = tags.scene,
+            mood = tags.mood,
+            timeOfDay = tags.timeOfDay,
+            objectsJson = JSONArray(tags.objects).toString(),
+            activitiesJson = JSONArray(tags.activities).toString(),
+            colorsJson = JSONArray(tags.colors).toString(),
+            searchKeywordsJson =
+                JSONArray(tags.searchKeywords).toString(),
+            analyzedAtEpochMs = System.currentTimeMillis()
+        )
+
+        database.withTransaction {
+
+            val current = checkNotNull(
+                dao.getDeepMetadata(photoId)
+            )
+
+            check(
+                current.status == DeepTaggingStatus.PENDING &&
+                        current.modelName == modelName
+            )
+
+            dao.deleteTags(
+                photoId,
+                TagSource.GEMINI
+            )
+
+            dao.insertTags(searchableTags)
+
+            dao.upsertDeepMetadata(metadata)
+        }
+    }
+
+    suspend fun markDeepTaggingFailed(
+        photoId: String
+    ) {
+
+        dao.updatePendingDeepStatus(
+            photoId,
+            DeepTaggingStatus.FAILED
+        )
+    }
+
+    suspend fun getCapturedPhoto(
+        photoId: String
+    ): CapturedPhoto? {
+
+        return dao.getPhoto(photoId)?.let {
+
+            CapturedPhoto(
+                id = it.id,
+                capturedAtEpochMs = it.capturedAtEpochMs
+            )
         }
     }
 }

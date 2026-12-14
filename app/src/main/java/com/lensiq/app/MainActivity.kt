@@ -14,6 +14,9 @@ import com.lensiq.app.feature.camera.CameraScreen
 import com.lensiq.app.ui.theme.LensIQTheme
 import com.lensiq.app.feature.ocr.OcrTestScreen
 import com.lensiq.app.feature.spatial.ArCoreCapabilityScreen
+import android.util.Log
+import com.google.firebase.FirebaseApp
+import com.google.firebase.appcheck.FirebaseAppCheck
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,4 +48,34 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+private fun diagnoseAppCheck() {
+
+    val app = FirebaseApp.getInstance()
+
+    Log.i(
+        "LensIQAppCheck",
+        "projectId=${app.options.projectId}, " +
+                "appId=${app.options.applicationId}"
+    )
+
+    FirebaseAppCheck.getInstance(app)
+        .getAppCheckToken(true)
+        .addOnSuccessListener { result ->
+
+            Log.i(
+                "LensIQAppCheck",
+                "TOKEN_ACQUIRED, " +
+                        "expiresAt=${result.expireTimeMillis}"
+            )
+        }
+        .addOnFailureListener { exception ->
+
+            Log.e(
+                "LensIQAppCheck",
+                "TOKEN_ACQUISITION_FAILED",
+                exception
+            )
+        }
 }

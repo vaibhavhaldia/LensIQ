@@ -7,13 +7,15 @@ import androidx.room.RoomDatabase
 import com.lensiq.app.data.local.dao.PhotoDao
 import com.lensiq.app.data.local.entity.PhotoEntity
 import com.lensiq.app.data.local.entity.PhotoTagEntity
+import com.lensiq.app.data.local.entity.PhotoDeepMetadataEntity
 
 @Database(
     entities = [
         PhotoEntity::class,
-        PhotoTagEntity::class
+        PhotoTagEntity::class,
+        PhotoDeepMetadataEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class LensIQDatabase : RoomDatabase() {
@@ -34,6 +36,7 @@ abstract class LensIQDatabase : RoomDatabase() {
                     LensIQDatabase::class.java,
                     "lensiq.db"
                 )
+                    .addMigrations(MIGRATION_1_2)
                     .build()
                     .also { instance = it }
             }

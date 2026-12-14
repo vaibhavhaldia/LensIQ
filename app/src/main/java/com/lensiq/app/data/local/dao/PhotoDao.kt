@@ -11,6 +11,9 @@ import com.lensiq.app.data.local.entity.PhotoTagEntity
 import com.lensiq.app.data.local.entity.TagSource
 import com.lensiq.app.data.local.model.PhotoWithTags
 import kotlinx.coroutines.flow.Flow
+import androidx.room.Upsert
+import com.lensiq.app.data.local.entity.DeepTaggingStatus
+import com.lensiq.app.data.local.entity.PhotoDeepMetadataEntity
 
 @Dao
 interface PhotoDao {
@@ -70,4 +73,28 @@ interface PhotoDao {
     LIMIT 1
 """)
     suspend fun nextPendingPhoto(): PhotoEntity?
+
+    @Query("""
+    SELECT * FROM photo_deep_metadata
+    WHERE photoId = :photoId
+""")
+    suspend fun getDeepMetadata(
+        photoId: String
+    ): PhotoDeepMetadataEntity?
+
+    @Upsert
+    suspend fun upsertDeepMetadata(
+        metadata: PhotoDeepMetadataEntity
+    )
+
+    @Query("""
+    UPDATE photo_deep_metadata
+    SET status = :status
+    WHERE photoId = :photoId
+    AND status = 'PENDING'
+""")
+    suspend fun updatePendingDeepStatus(
+        photoId: String,
+        status: DeepTaggingStatus
+    ): Int
 }
