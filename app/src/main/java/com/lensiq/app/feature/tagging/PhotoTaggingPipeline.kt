@@ -15,6 +15,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.lensiq.app.feature.tagging.worker.DeepTaggingScheduler
 
 class PhotoTaggingPipeline private constructor(
     context: Context
@@ -38,6 +39,9 @@ class PhotoTaggingPipeline private constructor(
 
     private var prepared = false
 
+    private val deepScheduler =
+        DeepTaggingScheduler(context.applicationContext)
+
     init {
         scope.launch {
             consumePendingPhotos()
@@ -52,6 +56,25 @@ class PhotoTaggingPipeline private constructor(
 
                 repository.recoverPublishedPhotos()
 
+                scope.launch {
+
+                    try {
+
+                        deepScheduler.recoverAuthorizedWork()
+
+                    } catch (e: CancellationException) {
+                        throw e
+
+                    } catch (e: Exception) {
+
+                        Log.e(
+                            "LensIQTagging",
+                            "DEEP_RECOVERY_FAILED",
+                            e
+                        )
+                    }
+                }
+
                 prepared = true
             }
         }
@@ -62,6 +85,7 @@ class PhotoTaggingPipeline private constructor(
     fun onPhotoPublished(
         photo: CapturedPhoto,
         shutterElapsedMs: Long,
+        cloudConsentSession: String? = null,
         onRegistered: (Boolean) -> Unit
     ) {
 
@@ -72,7 +96,10 @@ class PhotoTaggingPipeline private constructor(
                 val startedAt =
                     SystemClock.elapsedRealtime()
 
-                repository.registerPublishedPhoto(photo)
+                repository.registerPublishedPhoto(
+                    photo = photo,
+                    cloudConsentSession = cloudConsentSession
+                )
 
                 val finishedAt =
                     SystemClock.elapsedRealtime()
@@ -87,6 +114,28 @@ class PhotoTaggingPipeline private constructor(
                 )
 
                 wakeups.trySend(Unit)
+
+                if (cloudConsentSession != null) {
+
+                    scope.launch {
+
+                        try {
+
+                            deepScheduler.enqueueIfAuthorized(photo.id)
+
+                        } catch (e: CancellationException) {
+                            throw e
+
+                        } catch (e: Exception) {
+
+                            Log.e(
+                                "LensIQTagging",
+                                "DEEP_ENQUEUE_FAILED id=${photo.id}",
+                                e
+                            )
+                        }
+                    }
+                }
 
                 true
 

@@ -7,7 +7,13 @@ import com.lensiq.app.feature.photo.PhotoBitmapDecoder
 import com.lensiq.app.feature.photo.PhotoStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.SocketTimeoutException
 
 class DeepPhotoProcessor(
     private val storage: PhotoStorage,
@@ -17,76 +23,121 @@ class DeepPhotoProcessor(
 
     suspend fun process(
         photoId: String,
-        allowCloudUpload: Boolean
+        allowCloudUpload: Boolean,
+        isStillAuthorized: suspend () -> Boolean = {
+            allowCloudUpload
+        }
     ) {
 
         require(allowCloudUpload) {
-            "Cloud photo analysis is not authorized"
+            "Cloud upload is not authorized"
         }
 
-        val photo = checkNotNull(
-            repository.getCapturedPhoto(photoId)
-        )
+        processingMutex.withLock {
 
-        val started = repository.beginDeepTagging(
-            photoId = photoId,
-            modelName = tagger.modelName
-        )
+            if (!isStillAuthorized()) return@withLock
 
-        if (!started) return
-
-        val startedAt = SystemClock.elapsedRealtime()
-
-        val tags = try {
-
-            withContext(Dispatchers.IO) {
-
-                val bitmap = PhotoBitmapDecoder.decode(
-                    file = storage.fileFor(photo),
-                    maxSide = 1280
-                )
-
-                try {
-                    tagger.tagPhoto(bitmap)
-                } finally {
-                    bitmap.recycle()
-                }
+            val photo = checkNotNull(
+                repository.getCapturedPhoto(photoId)
+            ) {
+                "Photo not found"
             }
 
-        } catch (e: CancellationException) {
-
-            throw e
-
-        } catch (e: Exception) {
-
-            repository.markDeepTaggingFailed(photoId)
-
-            Log.e(
-                "LensIQDeepTagging",
-                "ANALYSIS_FAILED id=$photoId, " +
-                        "type=${e.javaClass.simpleName}"
+            val shouldProcess = repository.beginDeepTagging(
+                photoId = photoId,
+                modelName = tagger.modelName
             )
 
-            throw e
+            if (!shouldProcess) return@withLock
+
+            val startedAt = SystemClock.elapsedRealtime()
+
+            val tags = try {
+
+                withContext(Dispatchers.IO) {
+
+                    val bitmap = PhotoBitmapDecoder.decode(
+                        file = storage.fileFor(photo),
+                        maxSide = 1280
+                    )
+
+                    try {
+
+                        // Recheck authorization just before Gemini.
+                        if (!isStillAuthorized()) {
+                            return@withContext null
+                        }
+
+                        currentCoroutineContext().ensureActive()
+
+                        withTimeoutOrNull(90_000L) {
+                            tagger.tagPhoto(bitmap)
+                        } ?: throw SocketTimeoutException(
+                            "Gemini request timed out"
+                        )
+
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
+
+                repository.markDeepTaggingFailed(photoId)
+
+                Log.e(
+                    TAG,
+                    "ANALYSIS_FAILED id=$photoId, " +
+                            "type=${e.javaClass.simpleName}"
+                )
+
+                throw e
+            }
+
+            if (tags == null) {
+                repository.markDeepTaggingFailed(photoId)
+                return@withLock
+            }
+
+            currentCoroutineContext().ensureActive()
+
+            val analysisFinished =
+                SystemClock.elapsedRealtime()
+
+            repository.saveDeepTags(
+                photoId = photoId,
+                modelName = tagger.modelName,
+                tags = tags
+            )
+
+            val finished = SystemClock.elapsedRealtime()
+
+            Log.i(
+                TAG,
+                "COMPLETED id=$photoId, " +
+                        "analysisMs=${analysisFinished - startedAt}, " +
+                        "databaseMs=${finished - analysisFinished}, " +
+                        "totalMs=${finished - startedAt}"
+            )
         }
+    }
 
-        val analysisFinishedAt =
-            SystemClock.elapsedRealtime()
+    companion object {
 
-        repository.saveDeepTags(
-            photoId = photoId,
-            modelName = tagger.modelName,
-            tags = tags
-        )
+        private const val TAG = "LensIQDeepTagging"
 
-        val finishedAt = SystemClock.elapsedRealtime()
+        private val processingMutex = Mutex()
 
-        Log.i(
-            "LensIQDeepTagging",
-            "COMPLETED id=$photoId, " +
-                    "analysisMs=${analysisFinishedAt - startedAt}, " +
-                    "databaseMs=${finishedAt - analysisFinishedAt}, " +
-                    "totalMs=${finishedAt - startedAt}"
-        )
+        internal suspend fun markInterruptedFailed(
+            repository: PhotoRepository,
+            photoId: String
+        ) {
+            processingMutex.withLock {
+                repository.markDeepTaggingFailed(photoId)
+            }
+        }
     }
 }

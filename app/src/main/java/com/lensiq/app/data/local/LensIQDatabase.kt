@@ -15,7 +15,7 @@ import com.lensiq.app.data.local.entity.PhotoDeepMetadataEntity
         PhotoTagEntity::class,
         PhotoDeepMetadataEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class LensIQDatabase : RoomDatabase() {
@@ -36,7 +36,10 @@ abstract class LensIQDatabase : RoomDatabase() {
                     LensIQDatabase::class.java,
                     "lensiq.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3
+                    )
                     .build()
                     .also { instance = it }
             }

@@ -69,6 +69,8 @@ import com.lensiq.app.feature.photo.PhotoStorage
 import kotlinx.coroutines.asExecutor
 import com.lensiq.app.feature.tagging.PhotoTaggingPipeline
 import com.lensiq.app.feature.tagging.deep.DebugDeepTaggingButton
+import com.lensiq.app.feature.tagging.worker.CloudConsentSwitch
+import com.lensiq.app.data.preferences.CloudConsentStore
 
 
 private val cameraSessionMutex = Mutex()
@@ -131,6 +133,13 @@ fun CameraPreview(
     val reportHandoff by rememberUpdatedState(
         onSpatialHandoff
     )
+
+    val cloudConsent = remember(context) {
+        CloudConsentStore(context.applicationContext)
+    }
+
+    val currentCloudConsentSession by
+    cloudConsent.uiSession.collectAsState(initial = null)
 
     var geminiPipeline by remember(
         previewView,
@@ -548,6 +557,10 @@ fun CameraPreview(
                 return@Column
             }
 
+            CloudConsentSwitch(
+                modifier = Modifier.fillMaxWidth()
+            )
+
             Button(
                 modifier = Modifier.fillMaxWidth(),
 
@@ -611,6 +624,9 @@ fun CameraPreview(
                             .Builder(pending)
                             .build()
 
+                        val captureConsentSession =
+                            currentCloudConsentSession
+
                         session.imageCapture.takePicture(
                             options,
                             ioExecutor,
@@ -642,6 +658,7 @@ fun CameraPreview(
                                         session.taggingPipeline.onPhotoPublished(
                                             photo = photo,
                                             shutterElapsedMs = startedAt,
+                                            cloudConsentSession = captureConsentSession,
 
                                             onRegistered = { registered ->
 

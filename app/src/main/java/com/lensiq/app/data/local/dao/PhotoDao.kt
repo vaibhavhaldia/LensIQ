@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import androidx.room.Upsert
 import com.lensiq.app.data.local.entity.DeepTaggingStatus
 import com.lensiq.app.data.local.entity.PhotoDeepMetadataEntity
+import com.lensiq.app.data.local.model.PhotoLibraryEntry
 
 @Dao
 interface PhotoDao {
@@ -97,4 +98,48 @@ interface PhotoDao {
         photoId: String,
         status: DeepTaggingStatus
     ): Int
+
+    @Query(
+        """
+    SELECT id FROM photos
+    WHERE cloudConsentSession = :session
+    ORDER BY capturedAtEpochMs ASC, id ASC
+    """
+    )
+    suspend fun getAuthorizedCloudPhotoIds(
+        session: String
+    ): List<String>
+
+    @Query(
+        """
+    UPDATE photos
+    SET cloudConsentSession = NULL
+    WHERE id = :photoId
+    AND cloudConsentSession = :session
+    """
+    )
+    suspend fun clearCloudRequest(
+        photoId: String,
+        session: String
+    ): Int
+
+    @Query(
+        """
+    UPDATE photos
+    SET cloudConsentSession = NULL
+    WHERE cloudConsentSession = :session
+    """
+    )
+    suspend fun clearCloudSession(
+        session: String
+    ): Int
+
+    @Transaction
+    @Query(
+        """
+    SELECT * FROM photos
+    ORDER BY capturedAtEpochMs DESC, id DESC
+    """
+    )
+    fun observeLibrary(): Flow<List<PhotoLibraryEntry>>
 }

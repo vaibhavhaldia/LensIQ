@@ -24,5 +24,7 @@ data class PhotoEntity(
     val capturedAtEpochMs: Long,
 
     val immediateTaggingStatus: ImmediateTaggingStatus =
-        ImmediateTaggingStatus.PENDING
+        ImmediateTaggingStatus.PENDING,
+
+    val cloudConsentSession: String? = null
 )

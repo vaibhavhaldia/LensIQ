@@ -16,6 +16,8 @@ import com.lensiq.app.data.local.entity.DeepTaggingStatus
 import com.lensiq.app.data.local.entity.PhotoDeepMetadataEntity
 import com.lensiq.app.feature.tagging.deep.DeepPhotoTags
 import org.json.JSONArray
+import com.lensiq.app.data.local.model.PhotoLibraryEntry
+import kotlinx.coroutines.flow.Flow
 
 class PhotoRepository(
     private val database: LensIQDatabase,
@@ -25,6 +27,9 @@ class PhotoRepository(
     private val dao = database.photoDao()
 
     fun observePhotos() = dao.observePhotos()
+
+    fun observeLibrary(): Flow<List<PhotoLibraryEntry>> =
+        dao.observeLibrary()
 
     suspend fun registerPublishedPhoto(
         photo: CapturedPhoto
@@ -227,5 +232,28 @@ class PhotoRepository(
                 capturedAtEpochMs = it.capturedAtEpochMs
             )
         }
+    }
+
+    suspend fun registerPublishedPhoto(
+        photo: CapturedPhoto,
+        cloudConsentSession: String? = null
+    ) {
+
+        withContext(Dispatchers.IO) {
+
+            val file = storage.fileFor(photo)
+
+            check(file.isFile && file.length() > 0L) {
+                "Published photo is missing"
+            }
+        }
+
+        dao.insertPhoto(
+            PhotoEntity(
+                id = photo.id,
+                capturedAtEpochMs = photo.capturedAtEpochMs,
+                cloudConsentSession = cloudConsentSession
+            )
+        )
     }
 }
