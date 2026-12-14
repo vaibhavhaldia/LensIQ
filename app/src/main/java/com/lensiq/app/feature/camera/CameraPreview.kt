@@ -71,7 +71,9 @@ import com.lensiq.app.feature.tagging.PhotoTaggingPipeline
 import com.lensiq.app.feature.tagging.deep.DebugDeepTaggingButton
 import com.lensiq.app.feature.tagging.worker.CloudConsentSwitch
 import com.lensiq.app.data.preferences.CloudConsentStore
-
+import android.content.Intent
+import androidx.compose.material3.OutlinedButton
+import com.lensiq.app.feature.library.PhotoLibraryActivity
 
 private val cameraSessionMutex = Mutex()
 
@@ -128,7 +130,7 @@ fun CameraPreview(
         mutableStateOf(false)
     }
 
-
+    val libraryContext = LocalContext.current
 
     val reportHandoff by rememberUpdatedState(
         onSpatialHandoff
@@ -557,9 +559,7 @@ fun CameraPreview(
                 return@Column
             }
 
-            CloudConsentSwitch(
-                modifier = Modifier.fillMaxWidth()
-            )
+
 
             Button(
                 modifier = Modifier.fillMaxWidth(),
@@ -728,6 +728,26 @@ fun CameraPreview(
                     }
                 )
             }
+
+            OutlinedButton(
+                modifier = Modifier.fillMaxWidth(),
+
+                onClick = {
+
+                    libraryContext.startActivity(
+                        Intent(
+                            libraryContext,
+                            PhotoLibraryActivity::class.java
+                        )
+                    )
+                }
+            ) {
+                Text("Photo Library")
+            }
+
+            CloudConsentSwitch(
+                modifier = Modifier.fillMaxWidth()
+            )
 
             DebugDeepTaggingButton(
                 modifier = Modifier.fillMaxWidth()
