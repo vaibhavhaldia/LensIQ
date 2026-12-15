@@ -12,6 +12,7 @@ import com.lensiq.app.feature.scene.toViewportBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.lensiq.app.feature.haptics.OcrHapticSample
 
 class OcrFramePipeline {
 
@@ -39,6 +40,15 @@ class OcrFramePipeline {
     private val _ocrState =
         MutableStateFlow<OcrState>(OcrState.Disabled)
 
+    private val _hapticSamples =
+        MutableStateFlow<OcrHapticSample?>(null)
+
+    val hapticSamples =
+        _hapticSamples.asStateFlow()
+
+    val hapticTtlMs: Long
+        get() = RESULT_TTL_MS
+
     val ocrState: StateFlow<OcrState> =
         _ocrState.asStateFlow()
 
@@ -52,6 +62,8 @@ class OcrFramePipeline {
             generation++
             lastSubmittedAtMs = null
 
+            _hapticSamples.value = null
+
             _ocrState.value =
                 if (value) OcrState.Waiting
                 else OcrState.Disabled
@@ -61,6 +73,9 @@ class OcrFramePipeline {
     fun trySubmit(image: ImageProxy) {
 
         val sampledAtMs = SystemClock.elapsedRealtime()
+
+        val hapticSampledAtMs =
+            SystemClock.uptimeMillis()
 
         val requestGeneration = synchronized(lock) {
 
@@ -101,7 +116,7 @@ class OcrFramePipeline {
                     val receivedAtMs =
                         SystemClock.elapsedRealtime()
 
-                    val resultState = try {
+                    val resultState: OcrState = try {
 
                         if (task.isSuccessful) {
 
@@ -177,8 +192,9 @@ class OcrFramePipeline {
                     }
 
                     finishRequest(
-                        requestGeneration,
-                        resultState
+                        requestGeneration = requestGeneration,
+                        result = resultState,
+                        hapticSampledAtMs = hapticSampledAtMs
                     )
                 }
 
@@ -187,15 +203,19 @@ class OcrFramePipeline {
             Log.e(TAG, "OCR submission failed", e)
 
             finishRequest(
-                requestGeneration,
-                OcrState.Error("Unable to prepare OCR image")
+                requestGeneration = requestGeneration,
+                result = OcrState.Error(
+                    "Unable to prepare OCR image"
+                ),
+                hapticSampledAtMs = hapticSampledAtMs
             )
         }
     }
 
     private fun finishRequest(
         requestGeneration: Long,
-        result: OcrState
+        result: OcrState,
+        hapticSampledAtMs: Long
     ) {
 
         val releaseRecognizer = synchronized(lock) {
@@ -216,8 +236,24 @@ class OcrFramePipeline {
                     if (expired) OcrState.Waiting
                     else result
 
+                // Publish only validated OCR observations.
+                _hapticSamples.value =
+                    if (!expired && result is OcrState.Ready) {
+
+                        OcrHapticSample(
+                            sampledAtMs = hapticSampledAtMs,
+                            hasText = result.frame.text.isNotBlank()
+                        )
+
+                    } else {
+                        null
+                    }
+
                 if (expired) {
-                    Log.d(TAG, "Expired OCR result discarded")
+                    Log.d(
+                        TAG,
+                        "Expired OCR result discarded"
+                    )
                 }
             }
 
@@ -238,6 +274,8 @@ class OcrFramePipeline {
             closed = true
             enabled = false
             generation++
+
+            _hapticSamples.value = null
 
             _ocrState.value = OcrState.Closed
 

@@ -74,6 +74,12 @@ import com.lensiq.app.data.preferences.CloudConsentStore
 import android.content.Intent
 import androidx.compose.material3.OutlinedButton
 import com.lensiq.app.feature.library.PhotoLibraryActivity
+import com.lensiq.app.feature.haptics.HapticFeedbackController
+import com.lensiq.app.feature.haptics.HapticPatternTestPanel
+import com.lensiq.app.feature.haptics.LiveAIHaptics
+import com.lensiq.app.feature.haptics.OcrHapticSample
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 private val cameraSessionMutex = Mutex()
 
@@ -165,6 +171,27 @@ fun CameraPreview(
         mutableStateOf(false)
     }
 
+    val hapticController = remember(context) {
+
+        HapticFeedbackController(
+            context.applicationContext
+        )
+    }
+
+    var automaticHaptics by remember {
+        mutableStateOf(false)
+    }
+
+    val hapticOcrSamples: Flow<OcrHapticSample?> =
+        remember(ocrPipeline) {
+
+            ocrPipeline?.hapticSamples
+                ?: flowOf(null)
+        }
+
+    val hapticOcrTtlMs =
+        ocrPipeline?.hapticTtlMs ?: 1_000L
+
     var errorMessage by remember {
         mutableStateOf<String?>(null)
     }
@@ -199,6 +226,16 @@ fun CameraPreview(
         onStatusChange = { status ->
             narrationStatus = status
         }
+    )
+
+    LiveAIHaptics(
+        source = objectDetector.detectionState,
+        ocrSamples = hapticOcrSamples,
+        ocrTtlMs = hapticOcrTtlMs,
+        ocrEnabled = ocrEnabled,
+        lifecycleOwner = lifecycleOwner,
+        controller = hapticController,
+        enabled = automaticHaptics
     )
 
     LaunchedEffect(previewView, lifecycleOwner) {
@@ -559,7 +596,19 @@ fun CameraPreview(
                 return@Column
             }
 
+            HapticPatternTestPanel(
+                controller = hapticController,
+                lifecycleOwner = lifecycleOwner,
+                automaticEnabled = automaticHaptics,
+                onAutomaticEnabledChange = { enabled ->
 
+                    automaticHaptics = enabled
+
+                    if (!enabled) {
+                        hapticController.cancel()
+                    }
+                }
+            )
 
             Button(
                 modifier = Modifier.fillMaxWidth(),
