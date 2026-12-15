@@ -1,0 +1,12 @@
+# Generated Android release artifacts
+/app/release/
+*.apk
+*.aab
+
+# macOS metadata
+.DS_Store
+
+# Private signing credentials
+*.jks
+*.keystore
+keystore.properties
