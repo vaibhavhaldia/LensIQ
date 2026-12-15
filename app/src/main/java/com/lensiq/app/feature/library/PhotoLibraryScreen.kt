@@ -19,6 +19,7 @@ import com.lensiq.app.data.local.model.PhotoLibraryEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,46 +57,69 @@ internal fun PhotoLibraryScreen(
 
         value = null
 
-        value = withContext(Dispatchers.Default) {
+        val searchQuery = query
+        val activeFilter = filter
 
-            val startedAt =
-                SystemClock.elapsedRealtimeNanos()
+        try {
 
-            val filtered = when (filter) {
+            value = withContext(Dispatchers.Default) {
 
-                "AI enriched" -> entries.filter {
-                    it.deepMetadata?.status ==
-                            DeepTaggingStatus.COMPLETED
-                }
-
-                "Local only" -> entries.filter {
-                    it.deepMetadata?.status !=
-                            DeepTaggingStatus.COMPLETED
-                }
-
-                else -> entries
-            }
-
-            val matches = PhotoSearch.search(
-                entries = filtered,
-                query = query
-            )
-
-            val elapsedMs =
-                (SystemClock.elapsedRealtimeNanos() -
-                        startedAt) / 1_000_000.0
-
-            if (query.isNotBlank()) {
-
-                Log.d(
+                Log.i(
                     "LensIQSearch",
-                    "librarySize=${entries.size}, " +
+                    "SEARCH_STARTED librarySize=${entries.size}, " +
+                            "queryLength=${searchQuery.length}"
+                )
+
+                val startedAt =
+                    SystemClock.elapsedRealtimeNanos()
+
+                val filtered = when (activeFilter) {
+
+                    "AI enriched" -> entries.filter {
+                        it.deepMetadata?.status ==
+                                DeepTaggingStatus.COMPLETED
+                    }
+
+                    "Local only" -> entries.filter {
+                        it.deepMetadata?.status !=
+                                DeepTaggingStatus.COMPLETED
+                    }
+
+                    else -> entries
+                }
+
+                val matches = PhotoSearch.search(
+                    entries = filtered,
+                    query = searchQuery
+                )
+
+                val elapsedMs =
+                    (SystemClock.elapsedRealtimeNanos() -
+                            startedAt) / 1_000_000.0
+
+                Log.i(
+                    "LensIQSearch",
+                    "SEARCH_COMPLETED " +
+                            "librarySize=${entries.size}, " +
+                            "queryLength=${searchQuery.length}, " +
                             "results=${matches.size}, " +
                             "latencyMs=$elapsedMs"
                 )
+
+                matches
             }
 
-            matches
+        } catch (e: CancellationException) {
+
+            Log.i("LensIQSearch", "SEARCH_CANCELLED")
+
+            throw e
+
+        } catch (e: Exception) {
+
+            Log.e("LensIQSearch", "SEARCH_FAILED", e)
+
+            throw e
         }
     }
 
