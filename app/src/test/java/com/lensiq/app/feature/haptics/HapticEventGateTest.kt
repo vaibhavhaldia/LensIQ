@@ -216,4 +216,91 @@ class HapticEventGateTest {
             c.onPhotoCaptured(600L).type
         )
     }
+
+    @Test
+    fun captureRestartsAutomaticCooldown() {
+
+        val c = coordinator()
+
+        for (t in 100L..500L step 200L) {
+            c.observeObjects(person, t, t)
+        }
+
+        assertEquals(
+            HapticType.PERSON_DETECTED,
+            c.nextEvent(500L)?.type
+        )
+
+        assertEquals(
+            HapticType.PHOTO_CAPTURED,
+            c.onPhotoCaptured(600L).type
+        )
+
+        val chair = listOf(
+            HapticDetection("chair", 0.95f)
+        )
+
+        for (t in 700L..2_500L step 200L) {
+
+            c.observeObjects(chair, t, t)
+
+            assertNull(c.nextEvent(t))
+        }
+
+        c.observeObjects(chair, 2_700L, 2_700L)
+
+        assertEquals(
+            HapticType.OBJECT_DETECTED,
+            c.nextEvent(2_700L)?.type
+        )
+    }
+
+    @Test
+    fun expiredCandidateIsNotReplayedAfterCooldown() {
+
+        val c = coordinator()
+
+        for (t in 100L..500L step 200L) {
+            c.observeObjects(person, t, t)
+        }
+
+        c.nextEvent(500L)
+
+        val chair = listOf(
+            HapticDetection("chair", 0.95f)
+        )
+
+        for (t in 700L..1_100L step 200L) {
+            c.observeObjects(chair, t, t)
+        }
+
+        assertNull(c.nextEvent(1_100L))
+
+        // Cooldown expires, but the observation is stale.
+        assertNull(c.nextEvent(2_500L))
+    }
+
+    @Test
+    fun missingObservationsDoNotRearmDetection() {
+
+        val c = coordinator(cooldownMs = 0L)
+
+        for (t in 100L..500L step 200L) {
+            c.observeObjects(person, t, t)
+        }
+
+        assertEquals(
+            HapticType.PERSON_DETECTED,
+            c.nextEvent(500L)?.type
+        )
+
+        c.invalidateObjects()
+
+        for (t in 2_000L..2_400L step 200L) {
+
+            c.observeObjects(person, t, t)
+
+            assertNull(c.nextEvent(t))
+        }
+    }
 }

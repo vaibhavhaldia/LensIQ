@@ -75,11 +75,15 @@ import android.content.Intent
 import androidx.compose.material3.OutlinedButton
 import com.lensiq.app.feature.library.PhotoLibraryActivity
 import com.lensiq.app.feature.haptics.HapticFeedbackController
-import com.lensiq.app.feature.haptics.HapticPatternTestPanel
 import com.lensiq.app.feature.haptics.LiveAIHaptics
 import com.lensiq.app.feature.haptics.OcrHapticSample
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lensiq.app.data.preferences.HapticPreferences
+import com.lensiq.app.feature.haptics.CameraHapticSession
+import com.lensiq.app.feature.haptics.HapticsSettingRow
+import kotlinx.coroutines.launch
 
 private val cameraSessionMutex = Mutex()
 
@@ -178,10 +182,6 @@ fun CameraPreview(
         )
     }
 
-    var automaticHaptics by remember {
-        mutableStateOf(false)
-    }
-
     val hapticOcrSamples: Flow<OcrHapticSample?> =
         remember(ocrPipeline) {
 
@@ -202,6 +202,59 @@ fun CameraPreview(
     ) {
         ObjectDetectorPipeline()
     }
+
+    val hapticSession = remember(
+        hapticController,
+        lifecycleOwner,
+        objectDetector
+    ) {
+
+        CameraHapticSession(
+            controller = hapticController,
+            lifecycleOwner = lifecycleOwner
+        )
+    }
+
+    val hapticPreferences = remember(context) {
+
+        HapticPreferences(
+            context.applicationContext
+        )
+    }
+
+    val hapticScope = rememberCoroutineScope()
+
+    val persistedHaptics by
+    hapticPreferences.enabled.collectAsStateWithLifecycle(
+        initialValue = null
+    )
+
+    var pendingHapticSetting by remember {
+        mutableStateOf<Boolean?>(null)
+    }
+
+    var hapticWriteFailed by remember {
+        mutableStateOf(false)
+    }
+
+    LaunchedEffect(
+        persistedHaptics,
+        pendingHapticSetting
+    ) {
+
+        if (
+            pendingHapticSetting != null &&
+            persistedHaptics == pendingHapticSetting
+        ) {
+            pendingHapticSetting = null
+        }
+    }
+
+    val hapticsEnabled =
+        persistedHaptics == true &&
+                pendingHapticSetting == null &&
+                !hapticWriteFailed &&
+                hapticController.isSupported
 
     var accessibilityMode by remember {
         mutableStateOf(false)
@@ -234,8 +287,8 @@ fun CameraPreview(
         ocrTtlMs = hapticOcrTtlMs,
         ocrEnabled = ocrEnabled,
         lifecycleOwner = lifecycleOwner,
-        controller = hapticController,
-        enabled = automaticHaptics
+        session = hapticSession,
+        enabled = hapticsEnabled
     )
 
     LaunchedEffect(previewView, lifecycleOwner) {
@@ -596,19 +649,65 @@ fun CameraPreview(
                 return@Column
             }
 
-            HapticPatternTestPanel(
-                controller = hapticController,
-                lifecycleOwner = lifecycleOwner,
-                automaticEnabled = automaticHaptics,
-                onAutomaticEnabledChange = { enabled ->
+            HapticsSettingRow(
+                isEnabled = pendingHapticSetting
+                    ?: (persistedHaptics == true),
 
-                    automaticHaptics = enabled
+                available = hapticController.isSupported &&
+                        persistedHaptics != null,
 
-                    if (!enabled) {
-                        hapticController.cancel()
+                busy = pendingHapticSetting != null,
+
+                modifier = Modifier.fillMaxWidth(),
+
+                onToggle = { enabled ->
+
+                    if (
+                        pendingHapticSetting == null &&
+                        persistedHaptics != null
+                    ) {
+
+                        pendingHapticSetting = enabled
+                        hapticWriteFailed = false
+
+                        // Immediately invalidate the current session.
+                        hapticSession.stop()
+
+                        hapticScope.launch {
+
+                            try {
+
+                                hapticPreferences.setEnabled(enabled)
+
+                            } catch (e: CancellationException) {
+
+                                throw e
+
+                            } catch (e: Exception) {
+
+                                hapticWriteFailed = true
+                                pendingHapticSetting = null
+
+                                Log.e(
+                                    "LensIQHapticPrefs",
+                                    "WRITE_FAILED",
+                                    e
+                                )
+                            }
+                        }
                     }
                 }
             )
+
+            if (hapticWriteFailed) {
+
+                Text(
+                    text = "Could not save haptic preference. " +
+                            "Feedback paused. Retry the setting.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
 
             Button(
                 modifier = Modifier.fillMaxWidth(),
@@ -676,6 +775,9 @@ fun CameraPreview(
                         val captureConsentSession =
                             currentCloudConsentSession
 
+                        val confirmCaptureHaptically =
+                            hapticSession.confirmationForCapture()
+
                         session.imageCapture.takePicture(
                             options,
                             ioExecutor,
@@ -703,6 +805,14 @@ fun CameraPreview(
                                                     "totalMs=${publishedAt - startedAt}, " +
                                                     "bytes=${file.length()}"
                                         )
+
+                                        val publishedAtNs =
+                                            SystemClock.elapsedRealtimeNanos()
+
+                                        hapticScope.launch {
+
+                                            confirmCaptureHaptically(publishedAtNs)
+                                        }
 
                                         session.taggingPipeline.onPhotoPublished(
                                             photo = photo,

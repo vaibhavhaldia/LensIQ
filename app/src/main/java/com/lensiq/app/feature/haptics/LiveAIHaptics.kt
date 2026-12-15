@@ -19,7 +19,7 @@ internal fun LiveAIHaptics(
     ocrTtlMs: Long,
     ocrEnabled: Boolean,
     lifecycleOwner: LifecycleOwner,
-    controller: HapticFeedbackController,
+    session: CameraHapticSession,
     enabled: Boolean
 ) {
 
@@ -27,7 +27,7 @@ internal fun LiveAIHaptics(
         ocrEnabled
     )
 
-    DisposableEffect(controller, lifecycleOwner) {
+    DisposableEffect(session, lifecycleOwner) {
 
         val lifecycle = lifecycleOwner.lifecycle
 
@@ -38,7 +38,7 @@ internal fun LiveAIHaptics(
                     Lifecycle.State.RESUMED
                 )
             ) {
-                controller.cancel()
+                session.stop()
             }
         }
 
@@ -47,8 +47,7 @@ internal fun LiveAIHaptics(
         onDispose {
 
             lifecycle.removeObserver(observer)
-
-            controller.cancel()
+            session.stop()
         }
     }
 
@@ -57,11 +56,14 @@ internal fun LiveAIHaptics(
         ocrSamples,
         ocrTtlMs,
         lifecycleOwner,
-        controller,
+        session,
         enabled
     ) {
 
-        if (!enabled || !controller.isSupported) {
+        if (!enabled || !session.controller.isSupported) {
+
+            session.stop()
+
             return@LaunchedEffect
         }
 
@@ -69,11 +71,7 @@ internal fun LiveAIHaptics(
             Lifecycle.State.RESUMED
         ) {
 
-            val coordinator = HapticCoordinator(
-                sessionStartedAtMs =
-                    SystemClock.uptimeMillis(),
-                ocrTtlMs = ocrTtlMs
-            )
+            val coordinator = session.start(ocrTtlMs)
 
             try {
 
@@ -87,11 +85,14 @@ internal fun LiveAIHaptics(
 
                 }.collect { (detection, ocr, textEnabled) ->
 
+                    if (!session.isCurrent(coordinator)) {
+                        return@collect
+                    }
+
                     val startedAtNs =
                         SystemClock.elapsedRealtimeNanos()
 
-                    val nowMs =
-                        SystemClock.uptimeMillis()
+                    val nowMs = SystemClock.uptimeMillis()
 
                     if (detection is DetectionState.Ready) {
 
@@ -125,8 +126,7 @@ internal fun LiveAIHaptics(
                         coordinator.invalidateText()
                     }
 
-                    val event =
-                        coordinator.nextEvent(nowMs)
+                    val event = coordinator.nextEvent(nowMs)
 
                     if (event != null) {
 
@@ -134,8 +134,10 @@ internal fun LiveAIHaptics(
                             (SystemClock.elapsedRealtimeNanos() -
                                     startedAtNs) / 1_000_000.0
 
-                        val submitted =
-                            controller.play(event)
+                        val submitted = session.submit(
+                            coordinator = coordinator,
+                            event = event
+                        )
 
                         Log.i(
                             "LensIQHapticAI",
@@ -148,7 +150,7 @@ internal fun LiveAIHaptics(
 
             } finally {
 
-                controller.cancel()
+                session.stop(expected = coordinator)
             }
         }
     }
