@@ -79,6 +79,7 @@ import com.lensiq.app.feature.haptics.CameraHapticSession
 import com.lensiq.app.feature.haptics.HapticsSettingRow
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.lensiq.app.feature.cloud.GeminiKeySettings
 
 private val cameraSessionMutex = Mutex()
 
@@ -893,6 +894,11 @@ fun CameraPreview(
         CameraControlsSheet(
             onDismiss = { showCameraControls = false }
         ) {
+            HorizontalDivider()
+            GeminiKeySettings(
+                modifier = Modifier.fillMaxWidth()
+            )
+            HorizontalDivider()
             Button(
                 modifier = Modifier.fillMaxWidth(),
                 enabled = geminiPipeline != null &&
