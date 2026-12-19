@@ -211,8 +211,99 @@ private fun formatJsonArray(raw: String?): String {
 @Composable
 internal fun PhotoDetailDialog(
     entry: PhotoLibraryEntry,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onDelete: () -> Unit,
+    deleting: Boolean,
+    deleteError: String?
 ) {
+
+    var confirmDeletion by remember(entry.photo.id) {
+        mutableStateOf(false)
+    }
+
+    if (confirmDeletion) {
+
+        AlertDialog(
+
+            onDismissRequest = {
+
+                if (!deleting) {
+                    confirmDeletion = false
+                }
+            },
+
+            title = {
+                Text("Delete photograph?")
+            },
+
+            text = {
+
+                Column(
+                    verticalArrangement =
+                        Arrangement.spacedBy(12.dp)
+                ) {
+
+                    Text(
+                        "This photograph and its locally " +
+                                "stored AI metadata will be " +
+                                "permanently deleted."
+                    )
+
+                    Text("This action cannot be undone.")
+
+                    if (deleting) {
+
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    deleteError?.let { error ->
+
+                        Text(
+                            text = error,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+
+            confirmButton = {
+
+                TextButton(
+                    enabled = !deleting,
+                    onClick = onDelete
+                ) {
+
+                    Text(
+                        text = if (deleting) {
+                            "Deleting..."
+                        } else {
+                            "Delete"
+                        },
+
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+
+            dismissButton = {
+
+                TextButton(
+                    enabled = !deleting,
+
+                    onClick = {
+                        confirmDeletion = false
+                    }
+                ) {
+
+                    Text("Cancel")
+                }
+            }
+        )
+
+        return
+    }
 
     val metadata = entry.deepMetadata
 
@@ -339,8 +430,29 @@ internal fun PhotoDetailDialog(
         },
 
         confirmButton = {
-            TextButton(onClick = onClose) {
+
+            TextButton(
+                enabled = !deleting,
+                onClick = onClose
+            ) {
                 Text("Close")
+            }
+        },
+
+        dismissButton = {
+
+            TextButton(
+                enabled = !deleting,
+
+                onClick = {
+                    confirmDeletion = true
+                }
+            ) {
+
+                Text(
+                    text = "Delete",
+                    color = MaterialTheme.colorScheme.error
+                )
             }
         }
     )

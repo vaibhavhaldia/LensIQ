@@ -14,6 +14,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
+import com.lensiq.app.feature.tagging.worker.DeepTaggingScheduler
+import kotlinx.coroutines.NonCancellable
 
 internal sealed interface LibraryState {
 
@@ -75,7 +77,47 @@ class PhotoLibraryActivity : ComponentActivity() {
 
                 PhotoLibraryScreen(
                     libraryFlow = libraryFlow,
-                    onBack = { finish() }
+
+                    onBack = { finish() },
+
+                    onDeletePhoto = { photoId ->
+
+                        withContext(
+                            NonCancellable + Dispatchers.IO
+                        ) {
+
+                            val repository = PhotoRepository(
+                                database = LensIQDatabase.getInstance(
+                                    applicationContext
+                                ),
+                                storage = PhotoStorage(
+                                    applicationContext
+                                )
+                            )
+
+                            repository.deletePhoto(photoId)
+
+                            try {
+
+                                DeepTaggingScheduler(
+                                    applicationContext
+                                ).cancelPhoto(photoId)
+
+                            } catch (e: Exception) {
+
+                                Log.w(
+                                    "LensIQLibrary",
+                                    "WORK_CANCEL_FAILED id=$photoId",
+                                    e
+                                )
+                            }
+
+                            Log.i(
+                                "LensIQLibrary",
+                                "PHOTO_DELETED id=$photoId"
+                            )
+                        }
+                    }
                 )
             }
         }

@@ -108,4 +108,16 @@ class DeepTaggingScheduler(context: Context) {
 
         const val TAG_ALL = "lensiq-deep-tagging"
     }
+
+    suspend fun cancelPhoto(photoId: String) {
+
+        workManager.cancelUniqueWork(
+            workName(photoId)
+        ).await()
+
+        Log.i(
+            TAG,
+            "PHOTO_WORK_CANCELLED id=$photoId"
+        )
+    }
 }

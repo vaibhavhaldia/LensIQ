@@ -18,6 +18,18 @@ android {
         }
     }
 
+    splits {
+        abi {
+            isEnable = true
+
+            reset()
+
+            include("arm64-v8a")
+
+            isUniversalApk = false
+        }
+    }
+
     defaultConfig {
         applicationId = "com.lensiq.app"
         minSdk = 28
@@ -31,6 +43,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -64,7 +64,10 @@ class DeepPhotoProcessor(
                     try {
 
                         // Recheck authorization just before Gemini.
-                        if (!isStillAuthorized()) {
+                        if (
+                            !isStillAuthorized() ||
+                            repository.getCapturedPhoto(photoId) == null
+                        ) {
                             return@withContext null
                         }
 

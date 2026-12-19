@@ -20,12 +20,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PhotoLibraryScreen(
     libraryFlow: Flow<LibraryState>,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onDeletePhoto: suspend (String) -> Unit
 ) {
 
     val state by libraryFlow.collectAsStateWithLifecycle(
@@ -41,6 +43,16 @@ internal fun PhotoLibraryScreen(
     }
 
     var selectedPhotoId by rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+
+    val deletionScope = rememberCoroutineScope()
+
+    var deletingPhotoId by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    var deletionError by remember {
         mutableStateOf<String?>(null)
     }
 
@@ -287,10 +299,63 @@ internal fun PhotoLibraryScreen(
         it.photo.id == selectedPhotoId
     }?.let { entry ->
 
+        val photoId = entry.photo.id
+
         PhotoDetailDialog(
             entry = entry,
+
+            deleting = deletingPhotoId == photoId,
+
+            deleteError = deletionError,
+
             onClose = {
-                selectedPhotoId = null
+
+                if (deletingPhotoId == null) {
+
+                    selectedPhotoId = null
+                    deletionError = null
+                }
+            },
+
+            onDelete = {
+
+                if (deletingPhotoId == null) {
+
+                    deletingPhotoId = photoId
+                    deletionError = null
+
+                    deletionScope.launch {
+
+                        try {
+
+                            onDeletePhoto(photoId)
+
+                            if (selectedPhotoId == photoId) {
+
+                                selectedPhotoId = null
+                            }
+
+                        } catch (e: CancellationException) {
+
+                            throw e
+
+                        } catch (e: Exception) {
+
+                            Log.e(
+                                "LensIQLibrary",
+                                "PHOTO_DELETE_FAILED",
+                                e
+                            )
+
+                            deletionError =
+                                "Unable to delete photograph. Retry."
+
+                        } finally {
+
+                            deletingPhotoId = null
+                        }
+                    }
+                }
             }
         )
     }

@@ -31,25 +31,6 @@ class PhotoRepository(
     fun observeLibrary(): Flow<List<PhotoLibraryEntry>> =
         dao.observeLibrary()
 
-    suspend fun registerPublishedPhoto(
-        photo: CapturedPhoto
-    ) {
-        val exists = withContext(Dispatchers.IO) {
-            val file = storage.fileFor(photo)
-            file.isFile && file.length() > 0L
-        }
-
-        check(exists) {
-            "Published photo is missing: ${photo.id}"
-        }
-
-        dao.insertPhoto(
-            PhotoEntity(
-                id = photo.id,
-                capturedAtEpochMs = photo.capturedAtEpochMs
-            )
-        )
-    }
 
     suspend fun saveImmediateTags(
         photoId: String,
@@ -74,8 +55,8 @@ class PhotoRepository(
 
         database.withTransaction {
 
-            checkNotNull(dao.getPhoto(photoId)) {
-                "Photo is not registered: $photoId"
+            if (dao.getPhoto(photoId) == null) {
+                return@withTransaction
             }
 
             dao.deleteTags(
@@ -123,12 +104,42 @@ class PhotoRepository(
 
     suspend fun recoverPublishedPhotos() {
 
+        // Remove metadata for photographs whose files
+        // no longer exist.
+
+        database.withTransaction {
+
+            for (entity in dao.getAllPhotos()) {
+
+                val photo = CapturedPhoto(
+                    id = entity.id,
+                    capturedAtEpochMs = entity.capturedAtEpochMs
+                )
+
+                val exists = withContext(Dispatchers.IO) {
+                    storage.fileFor(photo).exists()
+                }
+
+                if (!exists) {
+
+                    dao.deletePhoto(photo.id)
+                }
+            }
+        }
+
+        // Recover published photographs that do not
+        // yet have a database record.
+
         val photos = withContext(Dispatchers.IO) {
             storage.listPublishedPhotos()
         }
 
         for (photo in photos) {
-            registerPublishedPhoto(photo)
+
+            insertPublishedIfPresent(
+                photo = photo,
+                cloudConsentSession = null
+            )
         }
     }
 
@@ -137,8 +148,8 @@ class PhotoRepository(
         modelName: String
     ): Boolean = database.withTransaction {
 
-        checkNotNull(dao.getPhoto(photoId)) {
-            "Photo is not registered"
+        if (dao.getPhoto(photoId) == null) {
+            return@withTransaction false
         }
 
         val existing = dao.getDeepMetadata(photoId)
@@ -191,6 +202,10 @@ class PhotoRepository(
 
         database.withTransaction {
 
+            if (dao.getPhoto(photoId) == null) {
+                return@withTransaction
+            }
+
             val current = checkNotNull(
                 dao.getDeepMetadata(photoId)
             )
@@ -234,18 +249,20 @@ class PhotoRepository(
         }
     }
 
-    suspend fun registerPublishedPhoto(
+    private suspend fun insertPublishedIfPresent(
         photo: CapturedPhoto,
-        cloudConsentSession: String? = null
-    ) {
+        cloudConsentSession: String?
+    ): Boolean = database.withTransaction {
 
-        withContext(Dispatchers.IO) {
+        val exists = withContext(Dispatchers.IO) {
 
             val file = storage.fileFor(photo)
 
-            check(file.isFile && file.length() > 0L) {
-                "Published photo is missing"
-            }
+            file.isFile && file.length() > 0L
+        }
+
+        if (!exists) {
+            return@withTransaction false
         }
 
         dao.insertPhoto(
@@ -255,5 +272,42 @@ class PhotoRepository(
                 cloudConsentSession = cloudConsentSession
             )
         )
+
+        true
+    }
+
+    suspend fun registerPublishedPhoto(
+        photo: CapturedPhoto,
+        cloudConsentSession: String? = null
+    ) {
+
+        check(
+            insertPublishedIfPresent(
+                photo,
+                cloudConsentSession
+            )
+        ) {
+            "Published photo is missing: ${photo.id}"
+        }
+    }
+
+    suspend fun deletePhoto(photoId: String) {
+
+        database.withTransaction {
+
+            val entity = dao.getPhoto(photoId)
+                ?: return@withTransaction
+
+            val photo = CapturedPhoto(
+                id = entity.id,
+                capturedAtEpochMs = entity.capturedAtEpochMs
+            )
+
+            withContext(Dispatchers.IO) {
+                storage.deletePublishedPhoto(photo)
+            }
+
+            dao.deletePhoto(photoId)
+        }
     }
 }

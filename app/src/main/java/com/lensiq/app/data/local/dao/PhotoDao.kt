@@ -142,4 +142,7 @@ interface PhotoDao {
     """
     )
     fun observeLibrary(): Flow<List<PhotoLibraryEntry>>
+
+    @Query("SELECT * FROM photos")
+    suspend fun getAllPhotos(): List<PhotoEntity>
 }

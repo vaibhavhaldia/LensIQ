@@ -102,4 +102,16 @@ class PhotoStorage(context: Context) {
             }
         }
     }
+
+    fun deletePublishedPhoto(photo: CapturedPhoto) {
+
+        val file = fileFor(photo)
+
+        if (file.exists() && !file.delete()) {
+
+            throw IOException(
+                "Unable to delete photograph: ${photo.id}"
+            )
+        }
+    }
 }
