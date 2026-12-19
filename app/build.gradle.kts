@@ -90,6 +90,7 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.okhttp)
     androidTestImplementation(libs.androidx.room.testing)
     debugImplementation(libs.firebase.appcheck.debug)
     androidTestImplementation(platform(libs.firebase.bom))

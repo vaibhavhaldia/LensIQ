@@ -9,124 +9,56 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lensiq.app.data.preferences.CloudConsentStore
+import com.lensiq.app.data.preferences.GeminiCredentialStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
-fun CloudConsentSwitch(
-    modifier: Modifier = Modifier
-) {
-
+fun CloudConsentSwitch(modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
-
-    val consent = remember(context) {
-        CloudConsentStore(context)
-    }
-
-    val scheduler = remember(context) {
-        DeepTaggingScheduler(context)
-    }
-
-    val session by consent.uiSession.collectAsState(
-        initial = null
-    )
-
+    val credentials = remember(context) { GeminiCredentialStore(context) }
+    val consent = remember(context) { CloudConsentStore(context) }
+    val access by credentials.access.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-
     var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
 
-    var error by remember {
-        mutableStateOf<String?>(null)
-    }
-
-    Column(modifier = modifier) {
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-
-            Column(
-                modifier = Modifier.weight(1f)
-            ) {
-
-                Text(
-                    text = "Automatic deep tagging",
-                    style = MaterialTheme.typography.titleMedium
-                )
-
-                Text(
-                    text = "Send newly captured photos to Google " +
-                            "Gemini for semantic analysis on " +
-                            "unmetered networks. Existing photos " +
-                            "will not be automatically uploaded.",
-                    style = MaterialTheme.typography.bodySmall
-                )
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Automatic deep tagging", style = MaterialTheme.typography.titleMedium)
+                Text("Send newly captured photos to Gemini on unmetered networks using your own key. " +
+                        "Existing photographs will not be automatically uploaded. Only upload images you have permission to share.",
+                    style = MaterialTheme.typography.bodySmall)
             }
-
             Spacer(Modifier.width(12.dp))
-
-            Switch(
-                checked = session != null,
-                enabled = !busy,
-                modifier = Modifier.semantics {
-                    contentDescription =
-                        "Automatic cloud photo analysis"
-                },
+            Switch(checked = access.consentSession != null,
+                enabled = access.credentialId != null && !busy,
+                modifier = Modifier.semantics { contentDescription = "Automatic cloud photo analysis" },
                 onCheckedChange = { enabled ->
-
+                    val revision = access.credentialId ?: return@Switch
                     if (busy) return@Switch
-
                     busy = true
                     error = null
-
                     scope.launch {
-
                         try {
-
-                            val revokedSession =
-                                consent.setEnabled(enabled)
-
-                            if (revokedSession != null) {
-
-                                scheduler.revokeSession(
-                                    revokedSession
-                                )
+                            withContext(NonCancellable + Dispatchers.IO) {
+                                val revoked = consent.setEnabled(enabled, revision)
+                                if (revoked != null) DeepTaggingScheduler(context).revokeSession(revoked)
                             }
-
-                        } catch (e: CancellationException) {
-                            throw e
-
-                        } catch (e: Exception) {
-
-                            error = "Could not finish updating " +
-                                    "cloud settings. Check Logcat."
-
-                            android.util.Log.e(
-                                "LensIQConsent",
-                                "UPDATE_FAILED",
-                                e
-                            )
-
-                        } finally {
-                            busy = false
-                        }
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { error = "Could not finish updating cloud settings. Check the current switch state." }
+                        finally { busy = false }
                     }
-                }
-            )
+                })
         }
-
-        Text(
-            text = "Local ML Kit tagging remains enabled.",
-            style = MaterialTheme.typography.bodySmall
-        )
-
-        error?.let {
-            Text(
-                text = it,
-                color = MaterialTheme.colorScheme.error
-            )
-        }
+        if (access.credentialId == null) Text("Configure a personal Gemini key first.", style = MaterialTheme.typography.bodySmall)
+        Text("Local ML Kit tagging remains enabled.", style = MaterialTheme.typography.bodySmall)
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }

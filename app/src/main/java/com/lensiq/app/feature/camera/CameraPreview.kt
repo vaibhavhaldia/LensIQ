@@ -63,7 +63,6 @@ import androidx.compose.ui.semantics.semantics
 import com.lensiq.app.feature.photo.PhotoStorage
 import kotlinx.coroutines.asExecutor
 import com.lensiq.app.feature.tagging.PhotoTaggingPipeline
-import com.lensiq.app.feature.tagging.deep.DebugDeepTaggingButton
 import com.lensiq.app.feature.tagging.worker.CloudConsentSwitch
 import com.lensiq.app.data.preferences.CloudConsentStore
 import android.content.Intent
@@ -80,6 +79,7 @@ import com.lensiq.app.feature.haptics.HapticsSettingRow
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.lensiq.app.feature.cloud.GeminiKeySettings
+import com.lensiq.app.data.preferences.GeminiCredentialStore
 
 private val cameraSessionMutex = Mutex()
 
@@ -149,6 +149,13 @@ fun CameraPreview(
     val cloudConsent = remember(context) {
         CloudConsentStore(context.applicationContext)
     }
+
+    val geminiCredentials = remember(context) {
+        GeminiCredentialStore(context.applicationContext)
+    }
+
+    val geminiAccess by
+    geminiCredentials.access.collectAsStateWithLifecycle()
 
     val currentCloudConsentSession by
     cloudConsent.uiSession.collectAsState(initial = null)
@@ -366,7 +373,10 @@ fun CameraPreview(
                 } ?: error("Camera viewport is not ready")
                 val cameraExecutor = Executors.newSingleThreadExecutor()
 
-                val gemini = GeminiFramePipeline(parentScope = this)
+                val gemini = GeminiFramePipeline(
+                    parentScope = this,
+                    credentials = geminiCredentials
+                )
                 var sessionOcr: OcrFramePipeline? = null
 
                 var boundCamera: Camera? = null
@@ -1036,13 +1046,18 @@ fun CameraPreview(
             )
 
             GeminiCloudControls(
+
                 pipeline = geminiPipeline,
+
+                credentialAvailable =
+                    geminiAccess.credentialId != null,
 
                 onEnabledChange = { enabled ->
 
-                    val isForeground = lifecycleOwner.lifecycle
-                        .currentState
-                        .isAtLeast(Lifecycle.State.RESUMED)
+                    val isForeground =
+                        lifecycleOwner.lifecycle
+                            .currentState
+                            .isAtLeast(Lifecycle.State.RESUMED)
 
                     geminiPipeline?.setCloudEnabled(
                         enabled && isForeground
@@ -1058,9 +1073,6 @@ fun CameraPreview(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            DebugDeepTaggingButton(
-                modifier = Modifier.fillMaxWidth()
-            )
         }
     }
 }
