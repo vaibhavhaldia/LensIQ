@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.lensiq.app.feature.settings.PrivacyPolicyButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -14,6 +15,8 @@ internal fun CameraControlsSheet(
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
+
+
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -40,8 +43,11 @@ internal fun CameraControlsSheet(
 
             HorizontalDivider()
 
+            HorizontalDivider()
             content()
-
+            PrivacyPolicyButton(
+                modifier = Modifier.fillMaxWidth()
+            )
             Spacer(Modifier.height(16.dp))
         }
     }
